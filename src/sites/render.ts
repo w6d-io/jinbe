@@ -520,12 +520,21 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     crGates.push({ name: gateName, ...gate })
     rules.push({ id: `site-${name}-${gateName}-${sha256({ ...gate, upstream }).slice(0, 10)}`, ...gate, upstream })
   }
-  // Every gate written for the main host, with its match URL on another host (null: it has none there).
-  type UrlOn = (on: Served) => string | null
+  // Every gate written for the main host, with its match URL on another host, or why it has none there.
+  type UrlOn = (on: Served) => string | { refused: string }
   const written: Array<{ gate: string; name: string; body: Omit<SiteCrGate, 'name'>; urlOn: UrlOn }> = []
   const emit = (gateName: string, gate: Omit<SiteCrGate, 'name'>, source: string, urlOn: UrlOn) => {
     put(gateName, gate)
     written.push({ gate: source, name: gateName, body: gate, urlOn })
+  }
+  // A raw match URL names the main host and leaves out by hand what other sites and the session check
+  // take there: an alias copy takes it with the alias host, unless that host holds more of them.
+  const expertUrlOn = (id: string, expert: string, on: Served): string | { refused: string } => {
+    const more = [...on.nested.filter((n) => !nested.includes(n)).map((n) => `${n}/${ANY_PATH}`), ...on.sessionPaths.filter((p) => !sessionPaths.includes(p))]
+    if (more.length > 0) {
+      return { refused: `gate '${id}' matches through a raw URL written for ${host}; on ${on.host} it would also take ${more.join(', ')} (another site or the session check there): give the gate its generated URL, or drop the alias` }
+    }
+    return matchUrlOnHost(expert, host, on.host) ?? { refused: `gate '${id}' matches through a raw URL that does not start with ${host}; it cannot be copied to the alias ${on.host}` }
   }
 
   const gateRule = (gate: Gate, url: string, methods: string[], urlOn: UrlOn) => {
@@ -557,8 +566,7 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     const expert = gate.expert?.matchUrl
     const matchUrl = expert ?? url
     if (expert) warn('expert_match_url', `gate '${gate.id}' uses a raw match URL; only gatekit checks it`, at)
-    // A raw match URL names the main host: an alias copy takes it with the alias instead.
-    const matchUrlOn: UrlOn = expert ? (on) => matchUrlOnHost(expert, host, on.host) : urlOn
+    const matchUrlOn: UrlOn = expert ? (on) => expertUrlOn(gate.id, expert, on) : urlOn
     emit(gate.id, {
       match: { methods: methods.filter((m) => !gate.preflight || m !== 'OPTIONS'), url: matchUrl },
       // A render-time addition, never part of the intent: the gate's own authenticators stay what the
@@ -631,8 +639,8 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     const refused = new Set<string>()
     for (const w of written) {
       const url = w.urlOn(alias)
-      if (url === null) {
-        if (!refused.has(w.gate)) fail('alias_expert_match_url', `gate '${w.gate}' matches through a raw URL that does not start with ${host}; it cannot be copied to the alias ${alias.host}`, alias.at)
+      if (typeof url !== 'string') {
+        if (!refused.has(w.gate)) fail('alias_expert_match_url', url.refused, alias.at)
         refused.add(w.gate)
         continue
       }

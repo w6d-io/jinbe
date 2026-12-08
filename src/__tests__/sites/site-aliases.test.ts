@@ -215,6 +215,15 @@ describe('render, a site with aliases', () => {
     expect(onHost(r, A).find((g) => g.name.startsWith('public-h'))!.match.url).toBe(`<https?>://${A}/<health>`)
   })
 
+  it('refuses to copy an expert match URL onto an alias with a nested site or session paths its host does not have', () => {
+    const s = withGate(aliased([A]), 'web', { expert: { matchUrl: `<https?>://${HOST}/<.*>` } })
+    const refusals = (r: ReturnType<typeof render>) => errors(r).filter((c) => c.code === 'alias_expert_match_url').map((c) => c.path)
+    expect(refusals(render(s, { ...two, sessionZones: ['authdev.dev.example.com'] }))).toEqual(['address.aliases.0'])
+    expect(refusals(render(s, two, { nestedByAlias: { [A]: ['/cab'] } }))).toEqual(['address.aliases.0'])
+    expect(refusals(render(s, two, { nested: ['/cab'], nestedByAlias: { [A]: ['/cab'] } }))).toEqual([])
+    expect(refusals(render(s, two))).toEqual([])
+  })
+
   it('refuses to copy an expert match URL that is not on the site host', () => {
     const s = withGate(aliased([A]), 'public', { expert: { matchUrl: '<https?>://other.dev.example.com/<health>' } })
     expect(errors(render(s, two)).map((c) => c.code)).toContain('alias_expert_match_url')
@@ -458,6 +467,39 @@ describe('aliases through save, preview, apply and the public lookups', () => {
     const matching = (url: string) => payroll.spec.gates.filter((g) => oathkeeperRegex(g.match.url).test(url)).map((g) => g.name)
     expect(matching(`https://${A}/cab/x`)).toEqual([])
     expect(matching(`https://${HOST}/cab/x`)).not.toEqual([])
+  })
+
+  describe('a site nested under a root site of its host', () => {
+    const cab = (pathPrefix: string, aliases?: string[]) => payrollSite({
+      name: 'cab', address: { host: HOST, pathPrefix, ...(aliases ? { aliases } : {}) }, groups: { platform: {}, orgGrantable: {} },
+      routes: { items: [], catchAll: { gate: 'web', access: { kind: 'signed-in' } } },
+    })
+    const portalServes = (url: string) =>
+      cluster.applied.filter((c) => c.metadata.name === 'portal').at(-1)!.spec.gates.some((g) => oathkeeperRegex(g.match.url).test(url))
+    const applyNext = async (s: Site, version: number) => {
+      expect((await save(s)).statusCode).toBe(200)
+      const res = await applyVersion(s.name, version)
+      expect(res.statusCode, res.body).toBe(200)
+    }
+
+    it('adding then dropping an alias leaves its prefix out of the root site on the host', async () => {
+      await apply(site('portal', HOST))
+      await apply(cab('/cab'))
+      expect(portalServes(`https://${HOST}/cab/x`)).toBe(false)
+      await applyNext(cab('/cab', [A]), 2)
+      expect(portalServes(`https://${HOST}/cab/x`)).toBe(false)
+      await applyNext(cab('/cab'), 3)
+      expect(portalServes(`https://${HOST}/cab/x`)).toBe(false)
+      expect(portalServes(`https://${HOST}/other`)).toBe(true)
+    })
+
+    it('a prefix move on the host gives the old prefix back and leaves the new one out', async () => {
+      await apply(site('portal', HOST))
+      await apply(cab('/cab'))
+      await applyNext(cab('/cab2'), 2)
+      expect(portalServes(`https://${HOST}/cab2/x`)).toBe(false)
+      expect(portalServes(`https://${HOST}/cab/x`)).toBe(true)
+    })
   })
 
   it('dropping an alias gives its prefix back to the site enclosing it on that host', async () => {
