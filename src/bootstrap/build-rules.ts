@@ -40,6 +40,11 @@ import type { OathkeeperRule, BootstrapDomains, BootstrapMcp, BootstrapUrls } fr
  *   - mcp-oauth-as — RFC 8414 metadata and the locked-down client registration, to jinbe with the Host
  *                    preserved (jinbe answers them for that Host only). Everything else on the host is
  *                    Hydra's, routed to it directly by the gateway.
+ *
+ * With aliases (`domains.authAliases` / `domains.appAliases`: AUTH_DOMAIN_ALIASES / APP_DOMAIN_ALIASES, a
+ * rename served under both names for a while), the auth and console rules match the domain or any alias
+ * (hostPattern), and the aliases count as served hosts, so kratos-session leaves them out. Without an
+ * alias the rules are exactly what they were.
  */
 
 /** Built-in ids that exist only with some inputs: dropped from Redis when the builder stops emitting them. */
@@ -56,26 +61,30 @@ export const BUILT_IN_RULE_IDS: readonly string[] = [
 export function buildBuiltInRules(input: { domains: BootstrapDomains; urls: BootstrapUrls; signInGate?: boolean; mcp?: BootstrapMcp | null; mcpOAuthIssuer?: string | null; sessionZones?: readonly string[]; impersonation?: boolean }): OathkeeperRule[] {
   const { domains, urls } = input
   const rules: OathkeeperRule[] = []
+  const authAliases = aliasesOf(domains.auth, domains.authAliases)
+  const appAliases = aliasesOf(domains.app, domains.appAliases)
 
   if (domains.auth) {
-    rules.push(buildSelfserviceRootRule(domains.auth, urls.loginUi))
-    rules.push(buildSelfserviceUiRule(domains.auth, urls.loginUi))
+    const auth = hostPattern(domains.auth, authAliases)
+    rules.push(buildSelfserviceRootRule(auth, urls.loginUi))
+    rules.push(buildSelfserviceUiRule(auth, urls.loginUi))
     const whoami = input.impersonation === true
     if (input.signInGate) {
-      rules.push(buildKratosPublicRule(domains.auth, urls.kratosPublic, { post: false, whoami: !whoami }))
-      rules.push(buildSelfserviceGateRule(domains.auth, urls.jinbeInternal))
-      rules.push(buildKratosPublicPostRule(domains.auth, urls.kratosPublic))
+      rules.push(buildKratosPublicRule(auth, urls.kratosPublic, { post: false, whoami: !whoami }))
+      rules.push(buildSelfserviceGateRule(auth, urls.jinbeInternal))
+      rules.push(buildKratosPublicPostRule(auth, urls.kratosPublic))
     } else {
-      rules.push(buildKratosPublicRule(domains.auth, urls.kratosPublic, { whoami: !whoami }))
+      rules.push(buildKratosPublicRule(auth, urls.kratosPublic, { whoami: !whoami }))
     }
-    if (whoami) rules.push(buildImpersonationWhoamiRule(domains.auth, urls.jinbeInternal))
+    if (whoami) rules.push(buildImpersonationWhoamiRule(auth, urls.jinbeInternal))
   }
 
   if (domains.app) {
-    rules.push(buildKumaApiPreflightRule(domains.app, urls.jinbeInternal))
-    rules.push(buildKumaApiRule(domains.app, urls.jinbeInternal))
-    rules.push(buildKumaSettingsRule(domains.app, urls.loginUi))
-    rules.push(buildKumaAppRule(domains.app, urls.adminUi))
+    const app = hostPattern(domains.app, appAliases)
+    rules.push(buildKumaApiPreflightRule(app, urls.jinbeInternal))
+    rules.push(buildKumaApiRule(app, urls.jinbeInternal))
+    rules.push(buildKumaSettingsRule(app, urls.loginUi))
+    rules.push(buildKumaAppRule(app, urls.adminUi))
   }
 
   // The jinbe-api rule is a catch-all (`/<.*>`) on the API domain. When the
@@ -92,7 +101,7 @@ export function buildBuiltInRules(input: { domains: BootstrapDomains; urls: Boot
 
   const mcp = input.mcp ? buildMcpRule(input.mcp) : null
   // A host another rule already serves would make Oathkeeper refuse both ("found multiple").
-  const served = [domains.auth, domains.app, domains.api]
+  const served = [domains.auth, domains.app, domains.api, ...authAliases, ...appAliases]
   if (mcp && !served.includes(new URL(input.mcp!.publicUrl).host)) rules.push(mcp)
 
   const as = input.mcpOAuthIssuer ? buildMcpOAuthAsRule(input.mcpOAuthIssuer, urls.jinbeInternal) : null
@@ -167,6 +176,23 @@ export function buildMcpOAuthAsRule(issuer: string, jinbeInternalUrl: string): O
 }
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A host's other names (AUTH_DOMAIN_ALIASES / APP_DOMAIN_ALIASES): trimmed, lowercased, once each, never the host itself. */
+function aliasesOf(domain: string, aliases: readonly string[] | undefined): string[] {
+  const self = (domain ?? '').toLowerCase()
+  return [...new Set((aliases ?? []).map((a) => a.trim().toLowerCase()).filter((a) => a !== '' && a !== self))]
+}
+
+/**
+ * The host part of a built-in rule's URL: the domain itself without an alias (a literal, exactly as
+ * before aliases existed, so the rules and their hash do not change), else one group matching the
+ * domain or any alias.
+ */
+export function hostPattern(domain: string, aliases: readonly string[] = []): string {
+  const extra = aliasesOf(domain, aliases)
+  if (extra.length === 0) return domain
+  return `<(?:${[domain, ...extra].map(escapeRegex).join('|')})>`
+}
 
 /**
  * auth-mcp's host: the MCP endpoint (the path of MCP_PUBLIC_URL) and the RFC 9728 metadata, at the

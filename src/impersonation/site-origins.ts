@@ -11,7 +11,7 @@ import { SYSTEM_SITES } from '../sites/schemas.js'
  * A site origin is `https://<host>` where the host is the one an applied, unpaused site serves now
  * (its applied version's address — sites/address.ts liveAddresses), and is not a platform host. The
  * platform hosts are everything this service knows the platform itself answers on: the auth, console
- * and API domains, the login and console URLs, the MCP hosts, and SITES_RESERVED_HOSTS. They are
+ * and API domains and their aliases, the login and console URLs, the MCP hosts, and SITES_RESERVED_HOSTS. They are
  * refused even if a site record names one, so the console and the login UI always see the
  * administrator. No origin, `null`, plain http (outside development) or an unknown host: not a site.
  */
@@ -32,7 +32,7 @@ const hostOf = (url: string | undefined): string | null => {
 /** Every host the platform itself serves, lowercased. */
 export function platformHosts(): Set<string> {
   const hosts = [
-    env.AUTH_DOMAIN, env.APP_DOMAIN, env.API_DOMAIN,
+    env.AUTH_DOMAIN, env.APP_DOMAIN, env.API_DOMAIN, ...env.AUTH_DOMAIN_ALIASES, ...env.APP_DOMAIN_ALIASES,
     hostOf(env.LOGIN_UI_URL), hostOf(env.ADMIN_UI_URL), hostOf(env.MCP_PUBLIC_URL), hostOf(env.MCP_OAUTH_ISSUER),
     ...sitesConfig().SITES_RESERVED_HOSTS,
   ]

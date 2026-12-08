@@ -15,6 +15,10 @@ export interface BootstrapDomains {
   auth: string
   app: string
   api: string
+  /** More names of the auth host (AUTH_DOMAIN_ALIASES): its built-in rules match each of them too. */
+  authAliases?: readonly string[]
+  /** More names of the console host (APP_DOMAIN_ALIASES): its built-in rules match each of them too. */
+  appAliases?: readonly string[]
 }
 
 export interface BootstrapUrls {

@@ -82,6 +82,8 @@ function configFromEnv(): BootstrapConfig {
       auth: env.AUTH_DOMAIN!,
       app: env.APP_DOMAIN!,
       api: env.API_DOMAIN || env.APP_DOMAIN!,
+      authAliases: env.AUTH_DOMAIN_ALIASES,
+      appAliases: env.APP_DOMAIN_ALIASES,
     },
     urls: {
       kratosPublic: env.KRATOS_PUBLIC_URL,
