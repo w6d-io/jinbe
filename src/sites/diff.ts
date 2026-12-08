@@ -54,6 +54,13 @@ export function riskOf(before: Site | null, after: Site): Risk {
   if (before && (before.address.pathPrefix ?? '') !== (after.address.pathPrefix ?? '')) {
     flag('prefix_changed', 'high', `the path prefix moves from ${before.address.pathPrefix ?? '/'} to ${after.address.pathPrefix ?? '/'}; links under the old one stop working`)
   }
+  // An alias leaving every host of the site stops answering; one joining opens the site on a new name.
+  const hostsBefore = before ? [before.address.host, ...(before.address.aliases ?? [])] : []
+  const hostsAfter = [after.address.host, ...(after.address.aliases ?? [])]
+  const dropped = (before?.address.aliases ?? []).filter((h) => !hostsAfter.includes(h))
+  const added = before ? (after.address.aliases ?? []).filter((h) => !hostsBefore.includes(h)) : []
+  if (dropped.length > 0) flag('alias_removed', 'high', `${dropped.join(', ')} no longer answer${dropped.length === 1 ? 's' : ''} for this site; bookmarks and OAuth redirect URIs pointing there break`)
+  if (added.length > 0) flag('alias_added', 'medium', `the site also answers on ${added.join(', ')}, with the same gates`)
   if (after.routes.catchAll.access.kind === 'public' && before?.routes.catchAll.access.kind !== 'public') {
     flag('opened_to_public', 'high', 'every unlisted path becomes open to anyone')
   }

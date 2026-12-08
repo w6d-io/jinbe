@@ -38,6 +38,8 @@ export interface FindingContext {
   groups: Record<string, GroupDefinition>
   /** Whether the site's host is behind the WAF; null when the cluster cannot say. */
   protection: ProtectionStatus | null
+  /** The same for each alias (`address.aliases`), in their order. */
+  aliasProtection?: ReadonlyArray<ProtectionStatus | null>
   /** Whether this platform can forward role headers (SITES_ROLE_HEADERS on and a decision endpoint known). */
   roleHeaders?: boolean
   /** Orgs that have the site now (org_service_map) but are not in its `orgs`: publishing takes it from them. */
@@ -194,6 +196,11 @@ export function securityFindings(site: Site, rendered: Pick<Rendered, 'roles'>, 
   const p = ctx.protection
   if (!p) add('warn', 'waf_unknown', `whether ${site.address.host} is behind the WAF could not be read here`, 'Check the zone and its Gateway (GET /api/admin/sites/zones, /gateways)', 'address.host')
   else if (p.state !== 'waf') add('warn', 'waf_off', `${site.address.host} is not behind the WAF: ${p.message}`, 'Attach the zone to a WAF-protected Gateway and drop its Ingress (zone ingress none)', 'address.host')
+  site.address.aliases?.forEach((alias, i) => {
+    const ap = ctx.aliasProtection?.[i] ?? null
+    if (!ap) add('warn', 'waf_unknown', `whether ${alias} is behind the WAF could not be read here`, 'Check the zone and its Gateway (GET /api/admin/sites/zones, /gateways)', `address.aliases.${i}`)
+    else if (ap.state !== 'waf') add('warn', 'waf_off', `${alias} is not behind the WAF: ${ap.message}`, 'Attach the zone to a WAF-protected Gateway and drop its Ingress (zone ingress none)', `address.aliases.${i}`)
+  })
   return out
 }
 

@@ -20,7 +20,7 @@ import { clusterGatewayObjects, clusterIngresses, collisionChecks, routeCollisio
 import { siteSecondFactor } from '../second-factor/requirements.js'
 import { ephemeralStore, ephemeralView } from './lifecycle-store.js'
 import { EPHEMERAL_TTL } from './schemas.js'
-import { addressChecks, addressUrl, liveAddresses, sameAddress, swapChecks } from './address.js'
+import { addressChecks, addressUrl, hostsOf, liveAddresses, sameAddress, swapChecks } from './address.js'
 import { handlerDefaults } from '../gateway/service.js'
 import { resolveGates, type ResolvedGate } from './resolved-gates.js'
 import { organisationsById } from '../services/organisation-store.js'
@@ -237,7 +237,11 @@ export async function appliedRender(record: SiteRecord | null): Promise<{ site: 
 /** The security findings on a site (findings.ts), with the groups and the WAF state of the platform now. */
 export async function findingsFor(site: Site, rendered: Pick<Rendered, 'roles'>, platform?: Pick<Platform, 'roleHeaders' | 'decisionUrl'>): Promise<Finding[]> {
   const [groups, protectionOf, orgsRemoved, p, enclosedBy] = await Promise.all([redisRbacRepository.getGroups(), protectionLookup(), orgsLeaving(site), platform ?? loadPlatform(), enclosingNames(site)])
-  return securityFindings(site, rendered, { groups, protection: protectionOf(site.address.host), orgsRemoved, roleHeaders: !!p.roleHeaders && !!p.decisionUrl, enclosedBy })
+  const aliases = site.address.aliases ?? []
+  return securityFindings(site, rendered, {
+    groups, protection: protectionOf(site.address.host), orgsRemoved, roleHeaders: !!p.roleHeaders && !!p.decisionUrl, enclosedBy,
+    ...(aliases.length > 0 ? { aliasProtection: aliases.map((a) => protectionOf(a)) } : {}),
+  })
 }
 
 /** The applied sites enclosing the site's address on its host (nesting.ts); none when the store cannot say. */
@@ -304,14 +308,19 @@ export async function preview(candidate: Site) {
   // The landing page left on the old host: said once, by the address check that carries the fix.
   const own = moved.some((c) => c.code === 'return_url_old_address') ? checks.filter((c) => c.code !== 'return_url_host') : checks
   const ingresses = await clusterIngresses()
-  const routes = routeCollisions(site.address.host, gatewayOfHost(site.address.host, platform.zones ?? []), await clusterGatewayObjects())
+  const gatewayObjects = await clusterGatewayObjects()
+  const routes = routeCollisions(site.address.host, gatewayOfHost(site.address.host, platform.zones ?? []), gatewayObjects)
+  // Each alias meets the cluster's Ingresses and routes like the host.
+  const aliasCollisions = (site.address.aliases ?? []).flatMap((alias, i) =>
+    [...collisionChecks(alias, site.name, ingresses), ...routeCollisions(alias, gatewayOfHost(alias, platform.zones ?? []), gatewayObjects)]
+      .map((c) => ({ ...c, path: `address.aliases.${i}` })))
   const suggested = await suggestFor(site.address.host, platform.zones ?? [], { ingresses })
   // What apply refuses on (render, context, gatekit, swap), then the security findings.
   const findings = [...blockingFindings([...checks, ...nesting, ...ctx, ...gk, ...swap]), ...(await findingsFor(site, rendered, platform))]
   const resolvedGates = await resolvedGatesOf(site, rendered)
   return {
     resolvedGates,
-    artefacts, checks: [...moved, ...own, ...nesting, ...ctx, ...collisionChecks(site.address.host, site.name, ingresses), ...routes, ...gk, ...swap], risk, words: risk.flags.map((f) => f.message),
+    artefacts, checks: [...moved, ...own, ...nesting, ...ctx, ...collisionChecks(site.address.host, site.name, ingresses), ...routes, ...aliasCollisions, ...gk, ...swap], risk, words: risk.flags.map((f) => f.message),
     // Security findings: what publishing it needs fixed (error) or acknowledged (confirm).
     findings, publish: publishState(findings),
     // Outside every zone: the zone the wizard can offer to create.
@@ -444,7 +453,7 @@ export async function match(body: { method: string; url: string; against: 'draft
   const enclosing = draft ? await renderEnclosing(draft.name, [draft.address], platform, records, [draft.address]) : []
   const rules = [...(await liveRules(draft?.name, records, rulesOverride(enclosing))), ...(draft ? render(draft, platform, await nestingContext(draft, records)).rules : [])]
   const result = await gatekit.match(rules, body.method, body.url)
-  const site = draft && draft.address.host === host ? draft : records.find((r) => r.site.address.host === host)?.site
+  const site = draft && hostsOf(draft.address).includes(host) ? draft : records.find((r) => hostsOf(r.site.address).includes(host))?.site
   const rows = site ? (draft === site ? render(site, platform).routeMap : (await redisRbacRepository.getRouteMap(site.name))?.rules ?? render(site, platform).routeMap) : []
   const route = bestRoute(rows, body.method, url.pathname)
   const org = route?.org_param ? url.pathname.split('/')[route.path.split('/').indexOf(`:${route.org_param}`)] : undefined

@@ -5,7 +5,7 @@ import { nestingContext, renderEnclosing, renderNested, rulesOverride, type Encl
 import { sitesRepository, type SiteRecord } from './repository.js'
 import { loadPlatform } from './platform.js'
 import { assertNotSystem, contextChecks, errorsOf, gatekitChecks, liveRules, pinnedHostsOf, siteError } from './checks.js'
-import { addressUrl, liveAddresses, sameAddress, swapChecks } from './address.js'
+import { addressUrl, liveAddresses, sameAddress, sameHosts, swapChecks } from './address.js'
 import { kubeSites } from './kube-sites.js'
 import { publishPermissions, unpublishPermissions } from './publish.js'
 import { findingsFor, getRecord, save } from './sites.service.js'
@@ -118,8 +118,9 @@ export async function applyRecord(record: SiteRecord, actor: Actor, verb: string
       version, fromVersion: record.applied!.version, applyId: timeline.id, address: { from: before.address, to: site.address },
     }, 'applied')
   }
-  // Moved: the old prefix is no longer this site's, the sites enclosing it serve it again.
-  if (served && !sameAddress(served, site.address)) await releaseEnclosing(site.name, served, actor)
+  // Moved, or an alias dropped: the old prefix is no longer this site's there, the sites enclosing it serve it
+  // again; where the site still is (same host, new prefix or alias) stays left out.
+  if (served && !sameHosts(served, site.address)) await releaseEnclosing(site.name, served, actor, site.address)
   watchApply(site.name, timeline.id)
   return { applyId: timeline.id, version, rules: rendered.rules.map((r) => r.id), site: rendered.siteCr.metadata.name }
 }
@@ -139,10 +140,13 @@ async function applyEnclosing(enclosing: readonly EnclosingRender[], actor: Acto
   }
 }
 
-/** After a site left `address` (moved or deleted): the sites enclosing it serve that prefix again. */
-async function releaseEnclosing(name: string, address: Site['address'], actor: Actor): Promise<void> {
+/**
+ * After a site left `address` (moved or deleted): the sites enclosing it serve that prefix again. A site
+ * that moved still holds `now`, which they keep leaving out.
+ */
+async function releaseEnclosing(name: string, address: Site['address'], actor: Actor, now?: Site['address']): Promise<void> {
   const records = await sitesRepository.list()
-  const enclosing = await renderEnclosing(name, [address], await loadPlatform(), records)
+  const enclosing = await renderEnclosing(name, [address], await loadPlatform(), records, now ? [now] : [])
   await applyEnclosing(enclosing, actor, `${addressUrl(address)} released by ${name}`)
 }
 

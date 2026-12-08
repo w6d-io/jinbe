@@ -6,7 +6,7 @@ import { sitesRepository, type SiteRecord } from './repository.js'
 import { gatekit, type Probe } from './gatekit.client.js'
 import { examplePath } from './patterns.js'
 import { sitesConfig } from './config.js'
-import { liveAddresses } from './address.js'
+import { hostsOf, liveAddresses } from './address.js'
 import { organisationsById, organisationStoreConfigured } from '../services/organisation-store.js'
 
 /**
@@ -58,8 +58,8 @@ export async function liveRules(except?: string, records?: readonly SiteRecord[]
  * the host it serves now (`live`, its applied version's), which a later saved move may not share yet.
  */
 export function pinnedHostsOf(records: SiteRecord[], candidate: Site, live?: Map<string, Site['address']>): PinnedHosts {
-  const hosts: PinnedHosts = Object.fromEntries(records.filter((r) => r.applied).map((r) => [r.site.name, [(live?.get(r.site.name) ?? r.site.address).host]]))
-  hosts[candidate.name] = [candidate.address.host]
+  const hosts: PinnedHosts = Object.fromEntries(records.filter((r) => r.applied).map((r) => [r.site.name, hostsOf(live?.get(r.site.name) ?? r.site.address)]))
+  hosts[candidate.name] = hostsOf(candidate.address)
   return hosts
 }
 
@@ -69,15 +69,18 @@ const samePrefix = (a?: string, b?: string) => (a ?? '') === (b ?? '')
 /**
  * The other site already serving this host at this very path prefix, if any. A site holds both its
  * saved address and, until a move is applied, the one it still serves (`live`): neither may be taken.
- * A prefix nested in another site's (or the root) is not taken: the enclosing site leaves it out.
+ * An alias is held like the host. A prefix nested in another site's (or the root) is not taken: the
+ * enclosing site leaves it out.
  */
 export function hostOwner(host: string, prefix: string | undefined, except: string | undefined, records: SiteRecord[], live?: Map<string, Site['address']>): { owner?: string; sharedWith: string[]; moving?: boolean } {
   const h = host.toLowerCase()
   const claims = records.filter((r) => r.site.name !== except).flatMap((r) => {
+    const saved = r.site.address
     const held = live?.get(r.site.name)
+    const savedHolds = hostsOf(saved).includes(h)
     return [
-      ...(r.site.address.host === h ? [{ name: r.site.name, prefix: r.site.address.pathPrefix, moving: false }] : []),
-      ...(held && (held.host !== r.site.address.host || held.pathPrefix !== r.site.address.pathPrefix) && held.host === h ? [{ name: r.site.name, prefix: held.pathPrefix, moving: true }] : []),
+      ...(savedHolds ? [{ name: r.site.name, prefix: saved.pathPrefix, moving: false }] : []),
+      ...(held && hostsOf(held).includes(h) && !(savedHolds && held.pathPrefix === saved.pathPrefix) ? [{ name: r.site.name, prefix: held.pathPrefix, moving: true }] : []),
     ]
   })
   const owner = claims.find((c) => samePrefix(prefix, c.prefix))
@@ -122,6 +125,12 @@ export async function contextChecks(site: Site, rendered: Rendered, records?: Si
   if (cfg.SITES_RESERVED_HOSTS.includes(host)) checks.push({ level: 'error', code: 'host_reserved', message: `${host} is a platform host`, path: 'address.host' })
   const { owner, moving } = hostOwner(host, site.address.pathPrefix, site.name, all, live)
   if (owner) checks.push({ level: 'error', code: 'host_taken', message: moving ? `${host} is still served by site '${owner}' until its address change is applied` : `${host} is already served by site '${owner}'`, path: 'address.host' })
+  site.address.aliases?.forEach((alias, i) => {
+    const at = `address.aliases.${i}`
+    if (cfg.SITES_RESERVED_HOSTS.includes(alias)) checks.push({ level: 'error', code: 'host_reserved', message: `${alias} is a platform host`, path: at })
+    const held = hostOwner(alias, site.address.pathPrefix, site.name, all, live)
+    if (held.owner) checks.push({ level: 'error', code: 'host_taken', message: held.moving ? `${alias} is still served by site '${held.owner}' until its address change is applied` : `${alias} is already served by site '${held.owner}'`, path: at })
+  })
   // Zone, depth and SSO are render's checks (the zones are part of the platform it is given).
   return checks
 }
@@ -134,13 +143,15 @@ export async function gatekitChecks(site: Site, rendered: Rendered, records?: Si
     checks.push({ level: 'error', code: 'pattern_invalid', message: `rule ${result.id} does not compile: ${result.error ?? 'invalid'}`, path: 'gates' })
   }
   const candidate = new Set(rendered.rules.map((r) => r.id))
-  const host = site.address.host
+  const hosts = hostsOf(site.address)
   const probes: Probe[] = []
-  for (const row of rendered.routeMap) probes.push({ method: row.method, url: `https://${host}${examplePath(row.path)}` })
-  if (rendered.rules.some((r) => r.match.methods.includes('OPTIONS'))) {
-    probes.push({ method: 'OPTIONS', url: `https://${host}${site.address.pathPrefix ?? ''}/` })
+  for (const host of hosts) {
+    for (const row of rendered.routeMap) probes.push({ method: row.method, url: `https://${host}${examplePath(row.path)}` })
+    if (rendered.rules.some((r) => r.match.methods.includes('OPTIONS'))) {
+      probes.push({ method: 'OPTIONS', url: `https://${host}${site.address.pathPrefix ?? ''}/` })
+    }
   }
-  const result = await gatekit.overlap([...(await liveRules(site.name, records, override)), ...rendered.rules], dedupe(probes), [host])
+  const result = await gatekit.overlap([...(await liveRules(site.name, records, override)), ...rendered.rules], dedupe(probes), hosts)
   for (const o of result.overlaps.filter((x) => candidate.has(x.a) || candidate.has(x.b))) {
     checks.push({ level: 'error', code: 'rule_overlap', message: `${o.method} ${o.exampleUrl} is matched by both ${o.a} and ${o.b}`, path: 'routes' })
   }

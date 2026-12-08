@@ -11,7 +11,7 @@ import { coveringListener, gatewayView, listGateways, type GatewayView } from '.
 import { anyProtected, defaultGateway, protectionFor, type ProtectionStatus } from './protection.js'
 import { ZONE_OWNER_LABEL, loadZones, ownZoneCrs, ownZoneDomains, ownsZone } from './platform.js'
 import { sitesRepository, type SiteRecord } from './repository.js'
-import { liveAddresses } from './address.js'
+import { hostsOf, liveAddresses } from './address.js'
 import type { CreateZoneBody, UpdateZoneBody } from './schemas.js'
 
 /**
@@ -198,18 +198,25 @@ export async function suggestZone(host: string): Promise<ZoneSuggestion> {
 }
 
 /**
- * Sites whose host the zone serves (the most specific zone wins, as for placement): the saved host,
- * and the host an applied site still serves until a saved move is applied (`live`).
+ * Sites whose host the zone serves (the most specific zone wins, as for placement): the saved host or
+ * one of its aliases, and the host (or alias) an applied site still serves until a saved change is
+ * applied (`live`). One entry per site, with the first of its hosts on the zone.
  */
 function sitesOn(domain: string, zones: readonly Zone[], records: readonly SiteRecord[], live?: Map<string, SiteRecord['site']['address']>) {
   const on = (host: string) => placeHost(host, zones, undefined).zone === domain
   return records
     .flatMap((r) => {
-      const held = live?.get(r.site.name)?.host
-      const host = on(r.site.address.host) ? r.site.address.host : held && on(held) ? held : null
+      const held = live?.get(r.site.name)
+      const host = [...hostsOf(r.site.address), ...(held ? hostsOf(held) : [])].find(on)
       return host ? [{ name: r.site.name, host, applied: !!r.applied }] : []
     })
     .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The aliases on the zone, saved or still served: hosts sitesOn may not name (it names one per site). */
+function aliasesOn(domain: string, zones: readonly Zone[], records: readonly SiteRecord[], live?: Map<string, SiteRecord['site']['address']>): string[] {
+  const on = (host: string) => placeHost(host, zones, undefined).zone === domain
+  return records.flatMap((r) => [...(r.site.address.aliases ?? []), ...(live?.get(r.site.name)?.aliases ?? [])]).filter(on)
 }
 
 const conditionOf = (z: ZoneCrObject, type: string) => {
@@ -419,7 +426,9 @@ export async function updateZone(name: string, body: UpdateZoneBody, actor: Acto
   let dns: DnsReport[] = []
   if (ingress === 'none' && was !== 'none' && gw) {
     const records = await sitesRepository.list()
-    const hosts = [...new Set(sitesOn(spec.domain, await loadZones(), records, await liveAddresses(records)).map((x) => x.host))]
+    const zones = await loadZones()
+    const live = await liveAddresses(records)
+    const hosts = [...new Set([...sitesOn(spec.domain, zones, records, live).map((x) => x.host), ...aliasesOn(spec.domain, zones, records, live)])]
     dns = await Promise.all(hosts.map((h) => probeHost(h, gw.addresses, `Gateway ${gw.key}`)))
     const away = dns.filter((d) => d.status === 'elsewhere' || d.status === 'unresolved')
     if (away.length > 0 && !body.confirm) {

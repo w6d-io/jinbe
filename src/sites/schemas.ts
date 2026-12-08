@@ -134,9 +134,24 @@ export const siteSchema = z
     displayName: z.string().min(1).max(80),
     description: z.string().max(500).optional(),
     icon: z.string().max(64).optional(),
+    // aliases: more hosts serving the same site at the same prefix (a Site CR holds 16 hosts at most).
+    // Absent and empty render the same Site; an intent without them keeps its shape.
     address: z
-      .object({ host, pathPrefix: routePath.refine((p) => !p.includes(':') && p !== '/', 'a literal prefix like /payroll').optional() })
-      .strict(),
+      .object({
+        host,
+        pathPrefix: routePath.refine((p) => !p.includes(':') && p !== '/', 'a literal prefix like /payroll').optional(),
+        aliases: z.array(host).max(15).optional(),
+      })
+      .strict()
+      .superRefine((a, ctx) => {
+        const seen = new Set([a.host])
+        a.aliases?.forEach((alias, i) => {
+          if (seen.has(alias)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['aliases', i], message: alias === a.host ? 'an alias cannot repeat the host' : 'this alias is listed twice' })
+          }
+          seen.add(alias)
+        })
+      }),
     // An in-cluster Service, never a free URL: the operator renders the URL, and admission pins it
     // to `<svc>.<ns>.svc.cluster.local` outside the platform namespaces (site-operator.md §5).
     upstream: z

@@ -4,7 +4,7 @@ import { orgParamProblem } from '../policy/route-org-param.js'
 import { GENERATED_ROUTE_MAP } from '../policy/route-map.generated.js'
 import { defaultServiceRoles } from '../services/rbac-defaults.js'
 import { HTTP_METHODS, SYSTEM_SITES, signUpGroupName, type Access, type Gate, type Handler, type Route, type Site } from './schemas.js'
-import { catchAllMatchUrl, enumeratedMatchUrl, pathsOverlap } from './patterns.js'
+import { catchAllMatchUrl, enumeratedMatchUrl, matchUrlOnHost, pathsOverlap } from './patterns.js'
 import { SESSION_PATHS } from '../bootstrap/build-rules.js'
 import { placeHost, type Zone } from './host.js'
 import { errorHandlerProblems, errorHandlers } from './error-handlers.js'
@@ -111,6 +111,8 @@ export interface Rendered {
 const DEFAULT_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 /** Site CRD `match.url` MaxLength (site-operator api/v1alpha1/site_types.go). */
 export const MATCH_URL_MAX = 4096
+/** The Site CRD's gate name pattern (site-operator site_types.go): at most 32 characters. */
+const GATE_NAME_MAX = 32
 const DENY_GATE = 'deny'
 const ANY_PATH = ':any*'
 const CATCH_ALL_ID = 'catch-all'
@@ -308,6 +310,19 @@ function rowsFor(route: Pick<Route, 'id' | 'methods' | 'path' | 'orgParam'>, acc
  */
 export interface RenderContext {
   nested?: readonly string[]
+  /** The same, for each alias host (`address.aliases`): other sites may share an alias and not the host. */
+  nestedByAlias?: Readonly<Record<string, readonly string[]>>
+}
+
+/** A host the site's gates are written for, the main host or an alias, with what other sites take there. */
+interface Served {
+  host: string
+  /** Where a check on this host points in the intent. */
+  at: string
+  /** Appended to every gate name on this host: none on the main host. */
+  tag: string
+  nested: readonly string[]
+  sessionPaths: readonly string[]
 }
 
 export function render(site: Site, platform: Platform, context: RenderContext = {}): Rendered {
@@ -320,9 +335,17 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
   const nested = [...new Set(context.nested ?? [])].sort()
   // On a session zone's host the platform answers the session check (bootstrap rule kratos-session): a
   // site at the root leaves those paths out of its catch-all, and no route of its own may take one.
-  const sessionPaths = !prefix && (platform.sessionZones ?? []).some((z) => host.endsWith(`.${z}`) && !host.slice(0, -(z.length + 1)).includes('.'))
+  const sessionPathsOn = (h: string) => !prefix && (platform.sessionZones ?? []).some((z) => h.endsWith(`.${z}`) && !h.slice(0, -(z.length + 1)).includes('.'))
     ? SESSION_PATHS
     : []
+  const sessionPaths = sessionPathsOn(host)
+  // Each alias serves the site on its own host, with that host's nested sites and session paths, and
+  // gets a copy of every gate named <gate>-h<4 hex of the alias>: stable whatever the alias order.
+  const aliases: Served[] = (site.address.aliases ?? []).map((a, i) => {
+    const h = a.toLowerCase()
+    const tag = `-h${createHash('sha256').update(h).digest('hex').slice(0, 4)}`
+    return { host: h, at: `address.aliases.${i}`, tag, nested: [...new Set(context.nestedByAlias?.[h] ?? [])].sort(), sessionPaths: sessionPathsOn(h) }
+  })
 
   if ((SYSTEM_SITES as readonly string[]).includes(name)) fail('system_site', `'${name}' is a system service and cannot be managed as a site`, 'name')
   if (RESERVED_NAMES.includes(name)) fail('reserved_name', `'${name}' is reserved (an API path or a system site)`, 'name')
@@ -352,6 +375,12 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     if (into) fail('route_in_nested_site', `${route.path} reaches into ${into}, which another site on ${host} serves`, at)
     const session = sessionPaths.find((p) => pathsOverlap(route.path, p))
     if (session) fail('route_on_session_path', `${route.path} takes ${session}, which the platform serves on ${host} (the session check)`, at)
+    for (const alias of aliases) {
+      const intoAlias = alias.nested.find((n) => pathsOverlap(route.path, `${n}/${ANY_PATH}`))
+      if (intoAlias) fail('route_in_nested_site', `${route.path} reaches into ${intoAlias}, which another site on ${alias.host} serves`, at)
+      const sessionAlias = alias.sessionPaths.find((p) => pathsOverlap(route.path, p))
+      if (sessionAlias) fail('route_on_session_path', `${route.path} takes ${sessionAlias}, which the platform serves on ${alias.host} (the session check)`, at)
+    }
     const gateId = route.access.kind === 'deny' ? DENY_GATE : route.gate
     const gate = gates.get(route.gate)
     if (route.access.kind !== 'deny') {
@@ -487,12 +516,28 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
   const crGates: SiteCrGate[] = []
   // jinbe's own id for the rule (what gatekit is asked about) is content-hashed like the operator's
   // Rule name, so a template edit is a new rule on both sides.
-  const emit = (gateName: string, gate: Omit<SiteCrGate, 'name'>) => {
+  const put = (gateName: string, gate: Omit<SiteCrGate, 'name'>) => {
     crGates.push({ name: gateName, ...gate })
     rules.push({ id: `site-${name}-${gateName}-${sha256({ ...gate, upstream }).slice(0, 10)}`, ...gate, upstream })
   }
+  // Every gate written for the main host, with its match URL on another host, or why it has none there.
+  type UrlOn = (on: Served) => string | { refused: string }
+  const written: Array<{ gate: string; name: string; body: Omit<SiteCrGate, 'name'>; urlOn: UrlOn }> = []
+  const emit = (gateName: string, gate: Omit<SiteCrGate, 'name'>, source: string, urlOn: UrlOn) => {
+    put(gateName, gate)
+    written.push({ gate: source, name: gateName, body: gate, urlOn })
+  }
+  // A raw match URL names the main host and leaves out by hand what other sites and the session check
+  // take there: an alias copy takes it with the alias host, unless that host holds more of them.
+  const expertUrlOn = (id: string, expert: string, on: Served): string | { refused: string } => {
+    const more = [...on.nested.filter((n) => !nested.includes(n)).map((n) => `${n}/${ANY_PATH}`), ...on.sessionPaths.filter((p) => !sessionPaths.includes(p))]
+    if (more.length > 0) {
+      return { refused: `gate '${id}' matches through a raw URL written for ${host}; on ${on.host} it would also take ${more.join(', ')} (another site or the session check there): give the gate its generated URL, or drop the alias` }
+    }
+    return matchUrlOnHost(expert, host, on.host) ?? { refused: `gate '${id}' matches through a raw URL that does not start with ${host}; it cannot be copied to the alias ${on.host}` }
+  }
 
-  const gateRule = (gate: Gate, url: string, methods: string[]) => {
+  const gateRule = (gate: Gate, url: string, methods: string[], urlOn: UrlOn) => {
     const at = `gates.${site.gates.indexOf(gate)}`
     gate.authenticators.forEach((h) => handlerOk('authenticators', h, at))
     // Role headers only on a policy gate that opts in (passRoles), asking the decision endpoint. Every
@@ -518,8 +563,10 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     errors?.forEach((h) => handlerOk('errors', h, at))
     // gatekit does not model error handlers: two answering one refusal is a 500 only this catches.
     for (const problem of errorHandlerProblems(errors ?? [])) fail('error_handlers_ambiguous', `gate '${gate.id}': ${problem}`, `${at}.errors`)
-    const matchUrl = gate.expert?.matchUrl ?? url
-    if (gate.expert?.matchUrl) warn('expert_match_url', `gate '${gate.id}' uses a raw match URL; only gatekit checks it`, at)
+    const expert = gate.expert?.matchUrl
+    const matchUrl = expert ?? url
+    if (expert) warn('expert_match_url', `gate '${gate.id}' uses a raw match URL; only gatekit checks it`, at)
+    const matchUrlOn: UrlOn = expert ? (on) => expertUrlOn(gate.id, expert, on) : urlOn
     emit(gate.id, {
       match: { methods: methods.filter((m) => !gate.preflight || m !== 'OPTIONS'), url: matchUrl },
       // A render-time addition, never part of the intent: the gate's own authenticators stay what the
@@ -528,7 +575,7 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
       authorizer,
       mutators,
       ...(errors ? { errors } : {}),
-    })
+    }, gate.id, matchUrlOn)
     if (gate.preflight) {
       const preflightMutators = guard({ mutators: [{ handler: 'noop' }] }, { handler: 'allow' })
       handlerOk('authenticators', { handler: 'noop' }, at)
@@ -539,26 +586,29 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
         authenticators: [{ handler: 'noop' }],
         authorizer: { handler: 'allow' },
         mutators: preflightMutators,
-      })
+      }, gate.id, matchUrlOn)
     }
   }
 
   for (const [gateId, routes] of enumerated) {
-    const url = enumeratedMatchUrl(host, routes.map((r) => r.path))
+    const paths = routes.map((r) => r.path)
+    const url = enumeratedMatchUrl(host, paths)
+    const urlOn: UrlOn = (on) => enumeratedMatchUrl(on.host, paths)
     const methods = methodOrder(routes.flatMap((r) => r.methods))
     if (gateId === DENY_GATE) {
       handlerOk('authenticators', { handler: 'noop' }, 'routes')
       handlerOk('authorizers', { handler: 'deny' }, 'routes')
       handlerOk('mutators', { handler: 'noop' }, 'routes')
-      emit(DENY_GATE, { match: { methods, url }, authenticators: [{ handler: 'noop' }], authorizer: { handler: 'deny' }, mutators: [{ handler: 'noop' }] })
+      emit(DENY_GATE, { match: { methods, url }, authenticators: [{ handler: 'noop' }], authorizer: { handler: 'deny' }, mutators: [{ handler: 'noop' }] }, DENY_GATE, urlOn)
     } else if (gates.has(gateId)) {
-      gateRule(gates.get(gateId)!, url, methods)
+      gateRule(gates.get(gateId)!, url, methods, urlOn)
     }
   }
   if (catchAllGate) {
     // The nested sites' prefixes are theirs, for every method (the longest prefix wins).
-    const excluded = [...enumerated.flatMap(([, routes]) => routes.map((r) => r.path)), ...nested.map((n) => `${n}/${ANY_PATH}`), ...sessionPaths]
-    gateRule(catchAllGate, catchAllMatchUrl(host, prefix, excluded), catchAllMethods)
+    const carved = enumerated.flatMap(([, routes]) => routes.map((r) => r.path))
+    const excludedOn = (on: Pick<Served, 'nested' | 'sessionPaths'>) => [...carved, ...on.nested.map((n) => `${n}/${ANY_PATH}`), ...on.sessionPaths]
+    gateRule(catchAllGate, catchAllMatchUrl(host, prefix, excludedOn({ nested, sessionPaths })), catchAllMethods, (on) => catchAllMatchUrl(on.host, prefix, excludedOn(on)))
     // A path carved out for another gate is carved out for every method: the ones that gate does not
     // handle reach no rule and are refused (404) at the gateway. Fail-closed, but worth saying.
     for (const [gateId, routes] of enumerated) {
@@ -584,6 +634,32 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     }
   }
 
+  // ── aliases: every gate again, on each alias host ───────────
+  for (const alias of aliases) {
+    const refused = new Set<string>()
+    for (const w of written) {
+      const url = w.urlOn(alias)
+      if (typeof url !== 'string') {
+        if (!refused.has(w.gate)) fail('alias_expert_match_url', url.refused, alias.at)
+        refused.add(w.gate)
+        continue
+      }
+      const copy = `${w.name}${alias.tag}`
+      if (copy.length > GATE_NAME_MAX) {
+        fail('alias_gate_name_too_long', `gate '${w.name}' becomes '${copy}' on the alias ${alias.host}, past the ${GATE_NAME_MAX} characters of a gate name: shorten the gate id`, alias.at)
+        continue
+      }
+      put(copy, { ...w.body, match: { ...w.body.match, url } })
+    }
+  }
+  if (aliases.length > 0) {
+    const names = new Set<string>()
+    for (const g of crGates) {
+      if (names.has(g.name)) fail('alias_gate_name_taken', `two gateway rules would be named '${g.name}': an alias copy takes the name of a gate of the site; rename that gate`, 'gates')
+      names.add(g.name)
+    }
+  }
+
   // ── Site CR ─────────────────────────────────────────────────
   // The Site CRD caps a gate's match URL (site-operator site_types.go, MaxLength=4096): past it the API
   // server refuses the whole CR at apply. Every route on a gate other than the catch-all's is an
@@ -593,19 +669,28 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
       fail('match_url_too_long', `gate '${g.name}' matches through a ${g.match.url.length}-character URL pattern; a Site allows ${MATCH_URL_MAX}. Move routes to the catch-all gate (per-route permissions cost no pattern) or group them under a prefix`, 'routes')
     }
   }
-  if (crGates.length > 32) fail('too_many_gates', `${crGates.length} gateway rules; a Site holds at most 32 (pre-flight rules count)`, 'gates')
+  if (crGates.length > 32) fail('too_many_gates', `${crGates.length} gateway rules; a Site holds at most 32 (pre-flight rules count${aliases.length > 0 ? ', and every gate again on each alias' : ''})`, 'gates')
   const placement = placeHost(host, platform.zones ?? [], platform.cookieDomain)
   if (placement.tooDeep) fail('host_too_deep', `${host} must be exactly one label under a zone`, 'address.host')
   else if (!placement.zone) fail('host_outside_zones', `${host} is under none of this environment's zones (${(platform.zones ?? []).map((z) => z.suffix).join(', ') || 'none configured'}); the platform maps hosts under its own wildcard zones only`, 'address.host')
   else if (!placement.sso) warn('no_sso', `the login cookie does not reach ${placement.zone}; browser sign-in will not work on ${host}`, 'address.host')
+  const aliasPlacements = aliases.map((alias) => {
+    const p = placeHost(alias.host, platform.zones ?? [], platform.cookieDomain)
+    if (p.tooDeep) fail('host_too_deep', `${alias.host} must be exactly one label under a zone`, alias.at)
+    else if (!p.zone) fail('host_outside_zones', `${alias.host} is under none of this environment's zones (${(platform.zones ?? []).map((z) => z.suffix).join(', ') || 'none configured'}); the platform maps hosts under its own wildcard zones only`, alias.at)
+    else if (!p.sso) warn('no_sso', `the login cookie does not reach ${p.zone}; browser sign-in will not work on ${alias.host}`, alias.at)
+    return p
+  })
+  // A vanity site has one certificate for all its hosts: its own as soon as one host has no wildcard.
+  const perSiteTls = [placement, ...aliasPlacements].some((p) => p.tls === 'per-site')
   const u = site.upstream
   const spec: SiteCr['spec'] = {
-    hosts: [host],
+    hosts: [host, ...aliases.map((a) => a.host)],
     upstream: { service: u.service, namespace: u.namespace, port: u.port, scheme: u.scheme ?? 'http', preserveHost: u.preserveHost ?? false, ...(u.stripPath ? { stripPath: u.stripPath } : {}), ...(u.path ? { path: u.path } : {}) },
     gates: crGates,
     // tls spelled out for zone mode too: the Site CRD defaults it to 'wildcard', so leaving it out made the
     // sync loop see drift on every tick and rewrite every Site CR forever.
-    exposure: site.exposure.mode === 'vanity' ? { mode: 'vanity', tls: placement.tls === 'per-site' ? 'per-site' : 'wildcard' } : { mode: 'zone', tls: 'wildcard' },
+    exposure: site.exposure.mode === 'vanity' ? { mode: 'vanity', tls: perSiteTls ? 'per-site' : 'wildcard' } : { mode: 'zone', tls: 'wildcard' },
     paused: site.state === 'paused',
   }
   const siteCr: SiteCr = {
