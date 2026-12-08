@@ -13,6 +13,13 @@ const fqdnSchema = z
     message: 'must be a bare FQDN (no scheme, no port, no path)',
   })
 
+// Comma-separated bare FQDNs, lowercased and deduplicated. Empty: none.
+const fqdnListSchema = z
+  .string()
+  .default('')
+  .transform((v) => [...new Set(v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))])
+  .pipe(z.array(fqdnSchema))
+
 // Environment schema with validation
 export const envSchema = z.object({
   // Server
@@ -482,6 +489,11 @@ export const envSchema = z.object({
   // Domain configuration (for Oathkeeper rule generation)
   AUTH_DOMAIN: fqdnSchema.optional(),
   APP_DOMAIN: fqdnSchema.optional(),
+  // More names the auth and console hosts answer on (a rename served under both names for a while):
+  // the built-in rules of AUTH_DOMAIN / APP_DOMAIN match each of them too, and they are platform hosts
+  // (never a site origin). Empty: the canonical name only, rules unchanged.
+  AUTH_DOMAIN_ALIASES: fqdnListSchema,
+  APP_DOMAIN_ALIASES: fqdnListSchema,
   API_DOMAIN: fqdnSchema.optional(),
   // Zones (suffixes, e.g. dev.example.com) whose site hosts answer the session check on their own origin,
   // as a single-page app behind a site expects: bootstrap routes GET /sessions/whoami and GET

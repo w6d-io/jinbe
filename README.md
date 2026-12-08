@@ -468,11 +468,13 @@ Every value in this group can be overridden via `jinbe.env.<NAME>` but you almos
 | `ADMIN_UI_URL` | `http://<release>-admin-ui:80` |
 | `AUTH_DOMAIN` | `global.authDomain` or `auth.<global.domain>` |
 | `APP_DOMAIN` | `global.appDomain` or `app.<global.domain>` |
+| `AUTH_DOMAIN_ALIASES` | `global.authDomainAliases`, comma-joined (unset when empty) |
+| `APP_DOMAIN_ALIASES` | `global.appDomainAliases`, comma-joined (unset when empty) |
 | `API_DOMAIN` | same as `APP_DOMAIN` |
 | `SERVICE_DEFAULT_NAMESPACE` | `.Release.Namespace` |
 | `SERVICE_DEFAULT_DOMAIN` | same as `APP_DOMAIN` |
 | `SERVICE_DEFAULT_PORT` | `8080` |
-| `CORS_ORIGIN` | `https://<APP_DOMAIN>,https://<AUTH_DOMAIN>` |
+| `CORS_ORIGIN` | `https://<APP_DOMAIN>,https://<AUTH_DOMAIN>`, then `https://<alias>` for each alias |
 | `RELEASE_NAME` | `.Release.Name` |
 | `APP_VERSION` | `image.tag` or `Chart.AppVersion` |
 | `COMMIT_SHA` | same as `APP_VERSION` |
