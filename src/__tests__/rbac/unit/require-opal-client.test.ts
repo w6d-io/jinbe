@@ -57,6 +57,11 @@ describe('requireOpalClient', () => {
     expect(r.status).not.toHaveBeenCalled()
   })
 
+  it('accepts the bearer header on the manifest, where opal-client now reads it directly', async () => {
+    const r = await run(request('/api/admin/rbac/opal-datasource', { auth: `Bearer ${TOKEN}` }))
+    expect(r.status).not.toHaveBeenCalled()
+  })
+
   it('does not accept ?token= on a data route', async () => {
     const r = await run(request(`/api/admin/rbac/bindings?token=${TOKEN}`, { query: { token: TOKEN } }))
     expect(r.code).toBe(401)

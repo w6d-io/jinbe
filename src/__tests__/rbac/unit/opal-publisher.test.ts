@@ -21,6 +21,7 @@ import { opalPublisher, OPAL_PUSH_WINDOW_MS, OPAL_PUSH_BACKOFF_MS } from '../../
 import { rbacOpalRoutes } from '../../../routes/rbac-opal.routes.js'
 import { opalPushes } from '../../../telemetry/metrics.js'
 import { componentLogger } from '../../../telemetry/logger.js'
+import { envSchema } from '../../../config/env.js'
 
 const pushLog = componentLogger('opal-push')
 
@@ -69,6 +70,7 @@ describe('opalPublisher', () => {
       OPAL_CLIENT_TOKEN: 't'.repeat(64),
       OPAL_DATA_REFRESH_SECONDS: 60,
       JINBE_INTERNAL_URL: 'http://auth-jinbe:8080',
+      OPAL_DATA_FETCHER: undefined,
     })
     vi.spyOn(pushLog, 'info').mockImplementation(() => {})
     vi.spyOn(pushLog, 'error').mockImplementation(() => {})
@@ -102,6 +104,23 @@ describe('opalPublisher', () => {
     expect(pushed).toEqual(manifest.map(({ periodic_update_interval: _, ...entry }) => entry))
     expect(pushed.map((e) => e.dst_path)).toEqual(expect.arrayContaining(['/bindings', '/site_login', '/roles', '/route_map', '/api_clients']))
     for (const entry of pushed) expect(entry).toMatchObject({ config: { headers: { Authorization: `Bearer ${'t'.repeat(64)}` } } })
+  })
+
+  it('names the OPAL client fetch provider instead of carrying the token, in the manifest and in the push', async () => {
+    mocks.env.OPAL_DATA_FETCHER = 'ClientTokenFetchProvider'
+    const manifest = await served()
+    await opalPublisher.refreshAll('test')
+    const pushed = pushBody().entries
+    for (const entry of [...manifest, ...pushed]) expect(entry.config).toEqual({ fetcher: 'ClientTokenFetchProvider' })
+    const wire = JSON.stringify({ manifest, pushed })
+    expect(wire).not.toContain('t'.repeat(64))
+    expect(wire).not.toMatch(/authorization/i)
+  })
+
+  it('accepts only a Python class name as OPAL_DATA_FETCHER', () => {
+    const field = envSchema.shape.OPAL_DATA_FETCHER
+    expect(field.safeParse('ClientTokenFetchProvider').success).toBe(true)
+    for (const bad of ['', 'Client Token', 'x;y', '1Fetcher']) expect(field.safeParse(bad).success).toBe(false)
   })
 
   it('coalesces a burst of changes into one push', async () => {
