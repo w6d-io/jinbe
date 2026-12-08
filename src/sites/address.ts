@@ -143,11 +143,13 @@ export async function swapChecks(before: { site: Site; rules: OathkeeperRule[] }
     for (const row of rows) probes.push({ method: row.method, url: `https://${host}${examplePath(row.path)}` })
     probes.push({ method: 'GET', url: `https://${host}${prefix ?? ''}/` })
   }
-  probe(after.address.host, after.address.pathPrefix, rendered.routeMap)
-  probe(before.site.address.host, before.site.address.pathPrefix, rendered.routeMap.map((r) => ({ ...r, path: `${before.site.address.pathPrefix ?? ''}${r.path.slice((after.address.pathPrefix ?? '').length)}` })))
+  // Every host of each address: the aliases carry the same gates, so the same moment on each of them.
+  const oldRows = rendered.routeMap.map((r) => ({ ...r, path: `${before.site.address.pathPrefix ?? ''}${r.path.slice((after.address.pathPrefix ?? '').length)}` }))
+  for (const h of hostsOf(after.address)) probe(h, after.address.pathPrefix, rendered.routeMap)
+  for (const h of hostsOf(before.site.address)) probe(h, before.site.address.pathPrefix, oldRows)
   const seen = new Set<string>()
   const unique = probes.filter((p) => (seen.has(`${p.method} ${p.url}`) ? false : (seen.add(`${p.method} ${p.url}`), true)))
-  const hosts = [...new Set([after.address.host, before.site.address.host])]
+  const hosts = [...new Set([...hostsOf(after.address), ...hostsOf(before.site.address)])]
   const result = await gatekit.overlap([...others, ...old, ...rendered.rules], unique, hosts)
   const checks: Check[] = []
   for (const o of result.overlaps) {

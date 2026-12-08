@@ -376,6 +376,22 @@ describe('aliases through save, preview, apply and the public lookups', () => {
     expect(res.statusCode, res.body).toBe(200)
   }
 
+  it('a prefix move checks the old and new rules side by side on each alias too', async () => {
+    const at = (pathPrefix: string) => payrollSite({
+      name: 'payroll', address: { host: HOST, pathPrefix, aliases: [A] }, groups: { platform: {}, orgGrantable: {} },
+      routes: { items: [], catchAll: { gate: 'web', access: { kind: 'signed-in' } } },
+    })
+    await apply(at('/pay'))
+    h.gatekit.calls = []
+    const moved = await preview(at('/pay/v2'))
+    expect(moved.statusCode, moved.body).toBe(200)
+    const urls = (c: { body: Record<string, unknown> }) => (c.body.probes as Array<{ url: string }>).map((p) => p.url)
+    const swap = h.gatekit.calls.find((c) => c.path === '/overlap' && urls(c).includes(`https://${HOST}/pay/`))
+    expect(swap, 'no swap check ran').toBeDefined()
+    expect(urls(swap!)).toEqual(expect.arrayContaining([`https://${A}/pay/`, `https://${A}/pay/v2/`]))
+    expect(swap!.body.hosts).toEqual(expect.arrayContaining([HOST, A]))
+  })
+
   it('applies a Site CR holding every host, and its rules on each', async () => {
     await apply(site('payroll', HOST, [A]))
     const cr = cluster.applied.at(-1)!
