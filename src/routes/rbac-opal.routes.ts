@@ -205,7 +205,8 @@ export async function rbacOpalRoutes(fastify: FastifyInstance) {
   })
 
   // OPAL datasource config (tells OPAL what to fetch)
-  // Only reached once the caller proved it holds the OPAL client token the entries carry.
+  // Only reached once the caller proved it holds the OPAL client token (bearer header, or ?token= after
+  // opal-server's redirect).
   fastify.get('/opal-datasource', open('machine'), async (_request, reply) => {
     return reply.send({ entries: await buildOpalDatasourceEntries() })
   })

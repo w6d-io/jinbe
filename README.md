@@ -464,6 +464,7 @@ Every value in this group can be overridden via `jinbe.env.<NAME>` but you almos
 | `OPA_DATA_URL` | `http://<release>-opal-client:8181` |
 | `OPA_AUTHZ_REMOTE` | `http://<release>-opa-authz-proxy:8080/v1/data/rbac/allow` |
 | `JINBE_INTERNAL_URL` | `http://<release>-jinbe:8080` (URL opal-server uses to fetch RBAC data) |
+| `OPAL_DATA_FETCHER` | `ClientTokenFetchProvider` when `opal.client.clientTokenFetcher.enabled`: data source entries name the opal-client fetch provider instead of carrying the client token |
 | `LOGIN_UI_URL` | `http://<release>-kratos-login-ui:80` |
 | `ADMIN_UI_URL` | `http://<release>-admin-ui:80` |
 | `AUTH_DOMAIN` | `global.authDomain` or `auth.<global.domain>` |

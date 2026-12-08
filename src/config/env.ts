@@ -389,6 +389,9 @@ export const envSchema = z.object({
   JINBE_INTERNAL_URL: z.string().url().default('http://jinbe:8080'),
   // Shared with the OPAL client (its OPAL_CLIENT_TOKEN). Unset: the OPAL data routes refuse everyone.
   OPAL_CLIENT_TOKEN: z.string().min(32).optional(),
+  // OPAL client fetch provider that adds the client's own token to jinbe's data fetches (the auth chart
+  // sets ClientTokenFetchProvider): entries then name it and carry no token. Unset: each entry carries it.
+  OPAL_DATA_FETCHER: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   // OPA (the opal-client sidecar) and its bearer token (the client's OPAL_POLICY_STORE_AUTH_TOKEN),
   // for the admin access check. Either unset: POST /api/admin/rbac/access-check answers 503.
   OPA_URL: z.string().url().optional(),

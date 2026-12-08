@@ -2,9 +2,10 @@ import { timingSafeEqual } from 'node:crypto'
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { env } from '../config/env.js'
 
-// OPAL's server answers a client's config request with a redirect to the manifest, adding the
-// client's token as ?token= (a bearer header does not survive the cross-host redirect). Every data
-// fetch after that sends it as a bearer header, because the manifest tells the client to.
+// The OPAL client sends its token as a bearer header: on the manifest when it reads it here directly
+// (auth chart, opal client.directManifest), and on every data fetch, added by its fetch provider or, with
+// an older chart, copied from the entry. ?token= serves only the older path, where opal-server answers the
+// client's config request with a redirect to the manifest (a bearer header does not survive that redirect).
 const MANIFEST = /\/opal-datasource$/
 
 function same(given: string | undefined, expected: string): boolean {

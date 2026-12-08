@@ -14,7 +14,7 @@ export interface OpalDataSourceEntry {
   url: string
   topics: string[]
   dst_path: string
-  config: { headers: { Authorization: string } }
+  config: { headers: { Authorization: string } } | { fetcher: string }
   periodic_update_interval?: number
 }
 
@@ -53,8 +53,12 @@ export async function buildOpalDatasourceEntries(): Promise<OpalDataSourceEntry[
     // route is granted to a client only in its own org and only as far as its scopes reach.
     { url: `${jinbeUrl}/api/admin/rbac/opal/api_clients`, topics: ['policy_data'], dst_path: '/api_clients' },
   ]
-  // The client sends this on every data fetch.
-  const config = { headers: { Authorization: `Bearer ${env.OPAL_CLIENT_TOKEN}` } }
+  // opal-server logs every entry it publishes (fastapi_websocket_pubsub, INFO) and opal-client prints entry
+  // configs in its tracebacks, so a token in an entry reaches the logs. With OPAL_DATA_FETCHER the entry only
+  // names the client's fetch provider, which adds the client's own token; unset, the entry still carries it.
+  const config = env.OPAL_DATA_FETCHER
+    ? { fetcher: env.OPAL_DATA_FETCHER }
+    : { headers: { Authorization: `Bearer ${env.OPAL_CLIENT_TOKEN}` } }
   const refresh = env.OPAL_DATA_REFRESH_SECONDS > 0 ? { periodic_update_interval: env.OPAL_DATA_REFRESH_SECONDS } : {}
   return entries.map((entry) => ({ ...entry, config, ...refresh }))
 }
