@@ -34,6 +34,17 @@ export const addressUrl = (a: Address) => `https://${a.host}${a.pathPrefix ?? ''
 
 export const sameAddress = (a: Address, b: Address) => a.host.toLowerCase() === b.host.toLowerCase() && (a.pathPrefix ?? '') === (b.pathPrefix ?? '')
 
+/** Every host an address answers on: its host, then its aliases. */
+export const hostsOf = (a: Pick<Address, 'host' | 'aliases'>): string[] => [a.host, ...(a.aliases ?? [])]
+
+const hostSet = (a: Address) => hostsOf(a).map((h) => h.toLowerCase()).sort().join(' ')
+
+/** sameAddress, and the same aliases too (in any order): nothing to give back to the sites around it. */
+export const sameHosts = (a: Address, b: Address) => sameAddress(a, b) && hostSet(a) === hostSet(b)
+
+/** One single-host address per host the address answers on, all at its prefix. */
+export const perHost = (a: Address): Address[] => hostsOf(a).map((host) => (a.pathPrefix === undefined ? { host } : { host, pathPrefix: a.pathPrefix }))
+
 export function addressView(a: Address, zones: readonly Zone[]): AddressView {
   return { host: a.host, pathPrefix: a.pathPrefix ?? null, zone: placeHost(a.host, zones, undefined).zone, url: addressUrl(a) }
 }

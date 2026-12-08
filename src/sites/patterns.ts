@@ -65,6 +65,16 @@ export function catchAllMatchUrl(host: string, prefix: string | undefined, exclu
   return `${SCHEME}${host}/<${guard}${base}>`
 }
 
+/**
+ * A match URL written for `from`, on host `to` instead (an alias): the same scheme part and the same
+ * regex after the host. Null when it does not start with a scheme and exactly `from`, then "/".
+ */
+export function matchUrlOnHost(url: string, from: string, to: string): string | null {
+  const head = /^([^/]*:\/\/)([^/]*)\//.exec(url)
+  if (!head || head[2].toLowerCase() !== from.toLowerCase()) return null
+  return `${head[1]}${to}${url.slice(head[0].length - 1)}`
+}
+
 /** A concrete URL a path matches — the probe gatekit is asked about. */
 export function examplePath(path: string): string {
   return path

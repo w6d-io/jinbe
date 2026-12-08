@@ -66,4 +66,9 @@ describe('render, pinned output', () => {
   it('renders the pinned sites byte for byte as recorded', async () => {
     await expect(renderPinned(PINNED)).toMatchFileSnapshot('./__golden__/render.json')
   })
+
+  it('renders them the same with an empty alias list', async () => {
+    const empty = PINNED.map(([label, site, p, ctx]): (typeof PINNED)[number] => [label, { ...site, address: { ...site.address, aliases: [] } }, p, { ...ctx, nestedByAlias: {} }])
+    await expect(renderPinned(empty)).toMatchFileSnapshot('./__golden__/render.json')
+  })
 })

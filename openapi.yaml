@@ -6870,6 +6870,11 @@ paths:
                           type: string
                           maxLength: 512
                           pattern: ^\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*)?(\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*))*$
+                        aliases:
+                          type: array
+                          items:
+                            $ref: "#/properties/site/properties/address/properties/host"
+                          maxItems: 15
                       required:
                         - host
                       additionalProperties: false
@@ -7706,6 +7711,11 @@ paths:
                           type: string
                           maxLength: 512
                           pattern: ^\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*)?(\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*))*$
+                        aliases:
+                          type: array
+                          items:
+                            $ref: "#/properties/site/properties/address/properties/host"
+                          maxItems: 15
                       required:
                         - host
                       additionalProperties: false
@@ -8302,6 +8312,11 @@ paths:
                           type: string
                           maxLength: 512
                           pattern: ^\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*)?(\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*))*$
+                        aliases:
+                          type: array
+                          items:
+                            $ref: "#/properties/site/properties/address/properties/host"
+                          maxItems: 15
                       required:
                         - host
                       additionalProperties: false
@@ -8933,6 +8948,11 @@ paths:
                           type: string
                           maxLength: 512
                           pattern: ^\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*)?(\/([A-Za-z0-9._~@-]+|:[A-Za-z_][A-Za-z0-9_]*|:any\*))*$
+                        aliases:
+                          type: array
+                          items:
+                            $ref: "#/properties/site/properties/address/properties/host"
+                          maxItems: 15
                       required:
                         - host
                       additionalProperties: false

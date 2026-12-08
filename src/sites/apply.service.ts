@@ -5,7 +5,7 @@ import { nestingContext, renderEnclosing, renderNested, rulesOverride, type Encl
 import { sitesRepository, type SiteRecord } from './repository.js'
 import { loadPlatform } from './platform.js'
 import { assertNotSystem, contextChecks, errorsOf, gatekitChecks, liveRules, pinnedHostsOf, siteError } from './checks.js'
-import { addressUrl, liveAddresses, sameAddress, swapChecks } from './address.js'
+import { addressUrl, liveAddresses, sameAddress, sameHosts, swapChecks } from './address.js'
 import { kubeSites } from './kube-sites.js'
 import { publishPermissions, unpublishPermissions } from './publish.js'
 import { findingsFor, getRecord, save } from './sites.service.js'
@@ -118,8 +118,8 @@ export async function applyRecord(record: SiteRecord, actor: Actor, verb: string
       version, fromVersion: record.applied!.version, applyId: timeline.id, address: { from: before.address, to: site.address },
     }, 'applied')
   }
-  // Moved: the old prefix is no longer this site's, the sites enclosing it serve it again.
-  if (served && !sameAddress(served, site.address)) await releaseEnclosing(site.name, served, actor)
+  // Moved, or an alias dropped: the old prefix is no longer this site's there, the sites enclosing it serve it again.
+  if (served && !sameHosts(served, site.address)) await releaseEnclosing(site.name, served, actor)
   watchApply(site.name, timeline.id)
   return { applyId: timeline.id, version, rules: rendered.rules.map((r) => r.id), site: rendered.siteCr.metadata.name }
 }

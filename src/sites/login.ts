@@ -5,7 +5,7 @@ import type { Site } from './schemas.js'
 import { twoFactorOn } from './render.js'
 import { explicitOrganizations } from './organizations.js'
 import { sitesRepository } from './repository.js'
-import { liveAddresses } from './address.js'
+import { hostsOf, liveAddresses } from './address.js'
 import { siteLoginStore, type SiteLogin, type StoredLogo } from './login-store.js'
 import { assertNotSystem, siteError } from './checks.js'
 import type { Actor } from './audit.js'
@@ -35,11 +35,13 @@ export async function liveSite(name: string): Promise<Site | null> {
   return site ? explicitOrganizations(site) : null
 }
 
-// By the host the applied version serves: a saved, not yet applied, address change moves nothing here.
+// By the host the applied version serves, or one of its aliases: a saved, not yet applied, address change
+// moves nothing here.
 export async function liveSiteByHost(host: string): Promise<Site | null> {
   const wanted = host.toLowerCase()
   const live = await liveAddresses(await sitesRepository.list())
-  const name = [...live.entries()].sort(([a], [b]) => a.localeCompare(b)).find(([, a]) => a.host === wanted)?.[0]
+  const sorted = [...live.entries()].sort(([a], [b]) => a.localeCompare(b))
+  const name = (sorted.find(([, a]) => a.host === wanted) ?? sorted.find(([, a]) => hostsOf(a).includes(wanted)))?.[0]
   return name ? liveSite(name) : null
 }
 
@@ -174,7 +176,7 @@ export async function accessReason(name: string, rawUrl: unknown, cookieHeader: 
   } catch {
     throw siteError(400, 'invalid_url', 'url must be an absolute URL on the site')
   }
-  if (!['http:', 'https:'].includes(url.protocol) || url.hostname.toLowerCase() !== site.address.host) {
+  if (!['http:', 'https:'].includes(url.protocol) || !hostsOf(site.address).includes(url.hostname.toLowerCase())) {
     throw siteError(400, 'invalid_url', 'url must be on the site host')
   }
 

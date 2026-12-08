@@ -1,6 +1,6 @@
 import { env } from '../config/env.js'
 import { SwrCache } from '../cache/swr.js'
-import { liveAddresses } from '../sites/address.js'
+import { hostsOf, liveAddresses } from '../sites/address.js'
 import { sitesConfig } from '../sites/config.js'
 import { sitesRepository } from '../sites/repository.js'
 import { SYSTEM_SITES } from '../sites/schemas.js'
@@ -39,12 +39,12 @@ export function platformHosts(): Set<string> {
   return new Set(hosts.filter((h): h is string => typeof h === 'string' && h !== '').map((h) => h.toLowerCase()))
 }
 
-/** The hosts applied, unpaused sites serve now. Kept a few seconds: fronts poll whoami. */
+/** The hosts applied, unpaused sites serve now, aliases included. Kept a few seconds: fronts poll whoami. */
 function siteHosts(): Promise<string[]> {
   return siteHostsCache.get('all', async () => {
     const records = (await sitesRepository.list()).filter((r) => r.applied && r.site.state !== 'paused' && !(SYSTEM_SITES as readonly string[]).includes(r.site.name))
     const live = await liveAddresses(records)
-    return [...new Set([...live.values()].map((a) => a.host.toLowerCase()))].sort()
+    return [...new Set([...live.values()].flatMap((a) => hostsOf(a).map((h) => h.toLowerCase())))].sort()
   })
 }
 

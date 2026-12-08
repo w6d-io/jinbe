@@ -46,6 +46,14 @@ export interface HostService {
   pendingRequest: boolean
   /** Other sites (any host) reaching the same backend Service. */
   sharedBackendWith: string[]
+  /** Mounted on this host as one of its aliases (address.aliases); absent on the site's own host. */
+  viaAlias?: true
+}
+
+/** The hosts a site is mounted on: its host, then its aliases (a draft's too, when they are strings). */
+const mountedHosts = (site: Site): string[] => {
+  const aliases = Array.isArray(site.address.aliases) ? site.address.aliases.filter((a): a is string => typeof a === 'string') : []
+  return [...new Set([site.address.host, ...aliases].map((h) => h.toLowerCase()))]
 }
 
 export interface HostEntry {
@@ -173,13 +181,13 @@ async function grouped(): Promise<Array<{ host: string; zone: string | null; ser
   for (const m of all) shared.set(upstreamKey(m.site), [...(shared.get(upstreamKey(m.site)) ?? []), m.site.name].sort())
   const hosts = new Map<string, Mounted[]>()
   for (const m of all) {
-    const h = m.site.address.host.toLowerCase()
-    hosts.set(h, [...(hosts.get(h) ?? []), m])
+    for (const h of mountedHosts(m.site)) hosts.set(h, [...(hosts.get(h) ?? []), m])
   }
+  const onAlias = (m: Mounted, host: string) => (m.site.address.host.toLowerCase() === host ? {} : { viaAlias: true as const })
   return [...hosts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([host, onHost]) => ({
     host,
     zone: zone(host),
-    services: onHost.map((m) => ({ m, s: serviceOf(m, onHost, shared, pending) })).sort((a, b) => byPath(a.s, b.s)),
+    services: onHost.map((m) => ({ m, s: { ...serviceOf(m, onHost, shared, pending), ...onAlias(m, host) } })).sort((a, b) => byPath(a.s, b.s)),
   }))
 }
 
