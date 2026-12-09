@@ -507,6 +507,18 @@ export const envSchema = z.object({
     .default('')
     .transform((v) => [...new Set(v.split(',').map((s) => s.trim().toLowerCase().replace(/^\.+/, '')).filter(Boolean))])
     .pipe(z.array(z.string().regex(/^([a-z0-9-]+\.)+[a-z]{2,63}$/, 'a domain'))),
+  // Stored access rules (Redis) are served with the decided headers (X-Org-Id, X-Org-Roles,
+  // X-User-Organizations, X-User-Roles, X-User-Permissions) blanked, as Sites do
+  // (src/sites/stored-rules-guard.ts). 'false' serves them exactly as stored.
+  STORED_RULES_GUARD: z
+    .string()
+    .transform((val) => val !== 'false')
+    .default('true'),
+  // Hosts whose stored rules are served untouched (exact host of the rule's match URL), comma-separated.
+  STORED_RULES_GUARD_SKIP_HOSTS: z
+    .string()
+    .default('')
+    .transform((v) => [...new Set(v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))]),
 
 
   // Oathkeeper enabled handler sets (comma-separated → string[]). These are the

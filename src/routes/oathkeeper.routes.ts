@@ -3,6 +3,36 @@ import { redisRbacRepository } from '../services/redis-rbac.repository.js'
 import { rulesGenerated, ruleCompileErrors } from '../telemetry/metrics.js'
 import { mirrorRulesServed } from '../home/runtime.js'
 import { open } from '../policy/route-access.js'
+import { env } from '../config/env.js'
+import { handlerDefaults } from '../gateway/service.js'
+import { gatewayIdentity } from '../sites/identity-headers.js'
+import { guardStoredRules, type StoredRulesGuard } from '../sites/stored-rules-guard.js'
+
+const GUARD_TTL_MS = 60_000
+let guardCache: { at: number; value: Pick<StoredRulesGuard, 'templated' | 'forwarded'> } | null = null
+
+/**
+ * The gateway config the guard reads (global header templates, authorizer forward lists), re-read
+ * once a minute: the endpoint is polled every few seconds. When it cannot be read, the last value
+ * stands; with none yet, nothing counts as templated or forwarded and every guarded name is blanked.
+ */
+export async function storedRulesGuard(log: FastifyBaseLogger, now = Date.now()): Promise<StoredRulesGuard> {
+  if (!guardCache || now - guardCache.at > GUARD_TTL_MS) {
+    try {
+      const gw = gatewayIdentity(await handlerDefaults())
+      guardCache = { at: now, value: { templated: gw.headers, forwarded: gw.forwarded } }
+    } catch (err) {
+      log.warn({ err }, 'stored rules guard: gateway config unreadable, keeping the last one')
+      if (!guardCache) return { templated: [], forwarded: {}, skipHosts: env.STORED_RULES_GUARD_SKIP_HOSTS }
+    }
+  }
+  return { ...guardCache!.value, skipHosts: env.STORED_RULES_GUARD_SKIP_HOSTS }
+}
+
+/** For tests. */
+export function resetStoredRulesGuard(): void {
+  guardCache = null
+}
 
 /**
  * Oathkeeper Rules endpoint — polled by Oathkeeper
@@ -21,7 +51,8 @@ export async function oathkeeperRoutes(fastify: FastifyInstance) {
       // Fastify's default serialization strips unknown properties with strict schemas
     },
   }, async (request, reply) => {
-    const rules = await redisRbacRepository.getAccessRules()
+    const stored = await redisRbacRepository.getAccessRules()
+    const rules = env.STORED_RULES_GUARD ? guardStoredRules(stored, await storedRulesGuard(request.log)) : stored
     recordRuleSet(rules as Array<{ id?: string; match?: { url?: string } }>, request.log)
     return reply.send(rules)
   })
