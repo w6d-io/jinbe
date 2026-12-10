@@ -5,7 +5,7 @@ import { auditEventService, type AuditActorInput, type AuditFlag } from './audit
 import { rbacService } from './rbac.service.js'
 import { defaultServiceRoles } from './rbac-defaults.js'
 import { InvalidBindingError, bindingProblems } from './group-bindings.js'
-import { findAllRouteTies, loadPublishedRouteRules, routeTieConflict } from '../policy/route-ties.js'
+import { describeRouteTie, findAllRouteTies, loadPublishedRouteRules, routeTieConflict, tieKey, type RouteTie } from '../policy/route-ties.js'
 import { assertOrgParams } from '../policy/route-org-param.js'
 import { componentLogger } from '../telemetry/logger.js'
 import { assertBundleWithinOwn } from './rbac-escalation-guard.js'
@@ -89,10 +89,17 @@ class RbacBundleService {
   }
 
   /**
-   * Rejects (409, before any write) an import whose resulting route maps — what OPA would see once
-   * it is applied — hold two services tied on one route at the same specificity.
+   * The ties between services the resulting route maps hold (what OPA would see once applied).
+   * Refused (409, before any write) only when the import brings them in: a tie the platform already
+   * serves is not the import's doing, and a restore or rollback (`fromSnapshot`) writes back a
+   * snapshot jinbe took of a running platform. Those are returned, to be reported, not refused.
+   *
+   * A tie only leaves a request without an owner when its gateway rule names no app: rbac.rego asks
+   * `owning_apps` only without `input.app`, and a service's rules carry `"app":"<service>"`. So a
+   * real platform runs with many ties (catch-all `/:any*` rules on every method in several services,
+   * `<svc>-dev` copies of `<svc>` on another host), and refusing them made its backups unrestorable.
    */
-  private async validateRouteTies(bundle: AuthBundle, want: (s: BundleSection) => boolean, isFull: boolean): Promise<void> {
+  private async validateRouteTies(bundle: AuthBundle, want: (s: BundleSection) => boolean, isFull: boolean, fromSnapshot: boolean): Promise<RouteTie[]> {
     const current = await loadPublishedRouteRules()
     const services = !want('services') ? Object.keys(current)
       : isFull ? bundle.rbac.services
@@ -100,7 +107,11 @@ class RbacBundleService {
     const incoming = want('routeMaps') ? bundle.rbac.routeMaps ?? {} : {}
     const after = Object.fromEntries(services.map((svc) => [svc, incoming[svc]?.rules ?? current[svc] ?? []]))
     const ties = findAllRouteTies(after)
-    if (ties.length > 0) throw routeTieConflict(ties)
+    if (ties.length === 0 || fromSnapshot) return ties
+    const live = new Set(findAllRouteTies(current).map(tieKey))
+    const introduced = ties.filter((t) => !live.has(tieKey(t)))
+    if (introduced.length > 0) throw routeTieConflict(introduced)
+    return ties
   }
 
   /** Rejects (422, before any write) a group binding naming a role its service will not define. */
@@ -171,7 +182,9 @@ class RbacBundleService {
     if (want('routeMaps')) {
       for (const [svc, rm] of Object.entries(routeMaps ?? {})) assertOrgParams(svc, rm?.rules ?? [])
     }
-    if (want('routeMaps') || want('services')) await this.validateRouteTies(bundle, want, isFull)
+    // A restore or rollback writes back a snapshot of a running platform: its ties are kept, not refused.
+    const fromSnapshot = historyReason === 'pre-restore' || historyReason === 'pre-rollback'
+    const keptTies = want('routeMaps') || want('services') ? await this.validateRouteTies(bundle, want, isFull, fromSnapshot) : []
     // Every group binding names roles its service will define once applied (group-bindings.ts).
     if (want('groups')) await this.validateBindings(bundle, want, isFull)
     // Grant only what you hold: a non-super-admin's import changes no group beyond what they hold
@@ -218,6 +231,11 @@ class RbacBundleService {
     if (sites.failed.length) componentLogger('rbac-bundle').warn({ failed: sites.failed }, 'import applied, some sites could not be published again')
 
     const notes = importNotes(incoming, want)
+    if (keptTies.length) {
+      const shown = keptTies.slice(0, 5).map(describeRouteTie).join('; ')
+      notes.push(`${keptTies.length} route tie(s) between services kept as they were (${fromSnapshot ? 'restored from a snapshot' : 'already served'}): ${shown}${keptTies.length > 5 ? '; …' : ''}. Only a request whose gateway rule names no app is refused on a tied route.`)
+      componentLogger('rbac-bundle').warn({ count: keptTies.length, ties: keptTies.slice(0, 50).map(describeRouteTie) }, 'import kept route ties between services')
+    }
 
     // A full restore is high-signal — flag it if any imported group binds a role named super_admin
     // (structural, no secrets in the envelope).

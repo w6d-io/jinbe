@@ -46,7 +46,7 @@ describe('BACKUP_RESTORE_ON_FIRST_INIT', () => {
   it('auto (the default): restores latest.json after seeding, then writes the marker', async () => {
     expect((await run()).outcome).toBe('first-run')
     expect(h.applyModel).toHaveBeenCalled()
-    expect(h.importBundle).toHaveBeenCalledWith(h.latest)
+    expect(h.importBundle).toHaveBeenCalledWith(h.latest, undefined, undefined, 'pre-restore')
     expect(h.writeMarker).toHaveBeenCalled()
   })
 
@@ -70,7 +70,7 @@ describe('BACKUP_RESTORE_ON_FIRST_INIT', () => {
 
   it('true: restores like auto when latest.json is there', async () => {
     expect((await run('true')).outcome).toBe('first-run')
-    expect(h.importBundle).toHaveBeenCalledWith(h.latest)
+    expect(h.importBundle).toHaveBeenCalledWith(h.latest, undefined, undefined, 'pre-restore')
     expect(h.writeMarker).toHaveBeenCalled()
   })
 
