@@ -179,6 +179,46 @@ describe('RbacBundleService — import validation, history, rollback', () => {
       expect(err.statusCode).toBe(409)
       expect(await redisRbacRepository.getRouteMap('billing')).toBeNull()
     })
+
+    // A real platform: catch-all rules on every service, a <svc>-dev copy of <svc>. Each service's
+    // gateway rules name it (`"app"` in the payload), so the policy never has to pick an owner.
+    const servedWithTies = () => makeBundle({
+      services: ['billing', 'billing-dev', 'shop'],
+      routeMaps: {
+        billing: { rules: [{ method: 'GET', path: '/:any*' }, { method: 'GET', path: '/api/invoices/:id' }] },
+        'billing-dev': { rules: [{ method: 'GET', path: '/:any*' }, { method: 'GET', path: '/api/invoices/:id' }] },
+        shop: { rules: [{ method: 'GET', path: '/:any*' }] },
+      },
+    })
+
+    it('a restore from a backup writes the snapshot back with its ties, and says so', async () => {
+      const result = await rbacBundleService.import(servedWithTies(), undefined, undefined, 'pre-restore')
+      expect(await redisRbacRepository.getServices()).toEqual(['billing', 'billing-dev', 'shop'])
+      expect(await redisRbacRepository.getRouteMap('shop')).toEqual({ rules: [{ method: 'GET', path: '/:any*' }] })
+      expect(result.notes.join('\n')).toMatch(/4 route tie\(s\) between services kept as they were \(restored from a snapshot\)/)
+    })
+
+    it('a rollback to a snapshot holding ties is not refused', async () => {
+      await redisRbacRepository.pushImportHistory({ id: 'snap-1', takenAt: '2026-12-01T00:00:00Z', actor: null, reason: 'pre-import', bundle: servedWithTies() })
+      const { result } = await rbacBundleService.rollback('snap-1')
+      expect(result.rbac.services).toBe(3)
+      expect(await redisRbacRepository.getRouteMap('billing-dev')).toMatchObject({ rules: [{ method: 'GET', path: '/:any*' }, { method: 'GET', path: '/api/invoices/:id' }] })
+      expect((await redisRbacRepository.getImportHistory())[0].reason).toBe('pre-rollback')
+    })
+
+    it('an uploaded file keeps the ties the platform already serves, and refuses one it brings in', async () => {
+      await rbacBundleService.import(servedWithTies(), undefined, undefined, 'pre-restore')
+      const same = await rbacBundleService.import(servedWithTies())
+      expect(same.notes.join('\n')).toMatch(/kept as they were \(already served\)/)
+
+      const added = servedWithTies()
+      added.rbac.routeMaps.shop = { rules: [{ method: 'GET', path: '/:any*' }, { method: 'GET', path: '/api/invoices/:invoiceId' }] }
+      const err = await rbacBundleService.import(added).catch((e) => e)
+      expect(err.statusCode).toBe(409)
+      expect(err.ties).toHaveLength(2)
+      expect(err.ties.every((t: { path: string; otherPath: string }) => [t.path, t.otherPath].includes('/api/invoices/:invoiceId'))).toBe(true)
+      expect(await redisRbacRepository.getRouteMap('shop')).toEqual({ rules: [{ method: 'GET', path: '/:any*' }] })
+    })
   })
 
   describe('route org_param (J-1)', () => {

@@ -5,6 +5,7 @@ import {
   findRouteTies,
   findAllRouteTies,
   describeRouteTie,
+  tieKey,
 } from '../../../policy/route-ties.js'
 
 // These mirror opal-policies rbac.rego `route_specificity` / `path_matches`: two services tie when
@@ -94,5 +95,14 @@ describe('findAllRouteTies', () => {
     })
     expect(ties).toHaveLength(1)
     expect(ties[0]).toMatchObject({ service: 'a', otherService: 'b', path: '/api/x' })
+  })
+})
+
+describe('tieKey', () => {
+  it('is the same whichever service was found first', () => {
+    const [ab] = findAllRouteTies({ a: [{ method: 'GET', path: '/api/:id' }], b: [{ method: 'GET', path: '/api/:x' }] })
+    const [ba] = findAllRouteTies({ b: [{ method: 'GET', path: '/api/:x' }], a: [{ method: 'GET', path: '/api/:id' }] })
+    expect(ab.service).not.toBe(ba.service)
+    expect(tieKey(ab)).toBe(tieKey(ba))
   })
 })

@@ -187,7 +187,7 @@ async function maybeRestoreFromBackup(logger: BootstrapLogger, mode: RestoreOnFi
   }
   logger.info({ required }, 'First init: restoring RBAC from the latest backup')
   try {
-    const result = await rbacBundleService.import(latest)
+    const result = await rbacBundleService.import(latest, undefined, undefined, 'pre-restore')
     logger.info({ sitesPublished: result?.sites.published.length, sitesFailed: result?.sites.failed, notes: result?.notes }, 'First init: restored from the latest backup')
   } catch (e) {
     if (required) throw new RestoreRequiredError(`BACKUP_RESTORE_ON_FIRST_INIT=true but importing latest.json failed: ${String(e)}`)

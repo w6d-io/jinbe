@@ -106,6 +106,11 @@ export function findAllRouteTies(maps: Record<string, readonly Rule[]>): RouteTi
   )
 }
 
+/** One key per tie whichever side was found first: the same collision found in two sets compares equal. */
+export function tieKey(t: RouteTie): string {
+  return [t.method, ...[`${t.service} ${t.path}`, `${t.otherService} ${t.otherPath}`].sort()].join('\n')
+}
+
 // One path declared with several permissions is several rules; it is still one tie.
 function dedupe(ties: RouteTie[]): RouteTie[] {
   const seen = new Set<string>()
