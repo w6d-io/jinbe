@@ -510,7 +510,7 @@ export function render(site: Site, platform: Platform, context: RenderContext = 
     ...(site.upstream.stripPath ? { strip_path: site.upstream.stripPath } : {}),
   }
   const identity = identityHeaderNames(site, platform.identityHeaders ?? PLATFORM_IDENTITY_HEADERS, !!platform.impersonation)
-  const guard = (gate: Pick<Gate, 'mutators'>, authorizer: Handler) => guardedMutators(gate, authorizer, identity, platform.authorizerHeaders ?? {}, platform.templatedHeaders ?? [], platform.impersonation?.cookie)
+  const guard = (gate: Pick<Gate, 'mutators'>, authorizer: Handler) => guardedMutators(gate, authorizer, identity, platform.authorizerHeaders ?? {}, platform.templatedHeaders, platform.impersonation?.cookie)
   const enumerated = [...byGate.entries()].filter(([id]) => id !== catchAllGate?.id)
   const rules: OathkeeperRule[] = []
   const crGates: SiteCrGate[] = []

@@ -23,7 +23,7 @@ vi.mock('../../config/env.js', async (orig) => {
 })
 
 import Fastify from 'fastify'
-import { oathkeeperRoutes, resetStoredRulesGuard } from '../../routes/oathkeeper.routes.js'
+import { oathkeeperRoutes, resetStoredRulesGuard, storedRulesGuard } from '../../routes/oathkeeper.routes.js'
 import { redisRbacRepository } from '../../services/redis-rbac.repository.js'
 
 const rule = {
@@ -33,13 +33,19 @@ const rule = {
   mutators: [{ handler: 'header', config: null }],
 }
 
-async function served(): Promise<Array<{ mutators: Array<{ config: { headers: Record<string, string> } | null }> }>> {
+async function get() {
   const app = Fastify({ logger: false })
   await app.register(oathkeeperRoutes, { prefix: '/api/oathkeeper' })
-  const res = await app.inject({ method: 'GET', url: '/api/oathkeeper/rules' })
+  return app.inject({ method: 'GET', url: '/api/oathkeeper/rules' })
+}
+
+async function served(): Promise<Array<{ mutators: Array<{ config: { headers: Record<string, string> } | null }> }>> {
+  const res = await get()
   expect(res.statusCode).toBe(200)
   return res.json()
 }
+
+const SPEC = h.spec
 
 describe('GET /api/oathkeeper/rules with the stored rules guard', () => {
   beforeEach(() => {
@@ -48,11 +54,15 @@ describe('GET /api/oathkeeper/rules with the stored rules guard', () => {
     h.fail = false
     h.env.STORED_RULES_GUARD = true
     h.env.STORED_RULES_GUARD_SKIP_HOSTS = []
+    h.spec = SPEC
   })
 
   it('serves the stored rules with the decided headers blanked and never writes Redis', async () => {
     const [r] = await served()
-    expect(r.mutators[0].config!.headers).toEqual({ 'x-org-id': '', 'x-org-roles': '', 'x-user-organizations': '', 'x-user-roles': '', 'x-user-permissions': '' })
+    expect(r.mutators[0].config!.headers).toEqual({
+      'x-org-id': '', 'x-org-roles': '', 'x-user-organizations': '', 'x-user-roles': '', 'x-user-permissions': '',
+      'x-person-uuid': '', 'x-applicant-uuid': '', 'x-tenant-id': '',
+    })
     expect(redisRbacRepository.setAccessRules).not.toHaveBeenCalled()
     expect(h.rules).toEqual([rule])
   })
@@ -67,9 +77,29 @@ describe('GET /api/oathkeeper/rules with the stored rules guard', () => {
     expect(await served()).toEqual([rule])
   })
 
-  it('still blanks every guarded name when the gateway config cannot be read', async () => {
-    h.fail = true
+  it('leaves the identity names the global header mutator templates (GKE dev/qualif) to it', async () => {
+    const tpl = '{{ if .Extra.identity }}{{ with index .Extra.identity.traits "person_uuid" }}{{ . }}{{ end }}{{ end }}'
+    h.spec = { mutators: { header: { enabled: true, config: { headers: { 'x-person-uuid': tpl, 'x-applicant-uuid': tpl, 'x-tenant-id': tpl } } } }, authorizers: {} }
     const [r] = await served()
-    expect(Object.keys(r.mutators[0].config!.headers)).toHaveLength(5)
+    const names = Object.keys(r.mutators[0].config!.headers)
+    expect(names).not.toContain('x-person-uuid')
+    expect(names).not.toContain('x-applicant-uuid')
+    expect(names).not.toContain('x-tenant-id')
+    expect(names).toContain('x-org-id')
+  })
+
+  it('answers 503 and serves nothing when the gateway config was never read', async () => {
+    h.fail = true
+    const res = await get()
+    expect(res.statusCode).toBe(503)
+    expect(res.body).not.toContain('subjects')
+  })
+
+  it('keeps the last gateway config it read when a later read fails', async () => {
+    await served()
+    h.fail = true
+    const guard = await storedRulesGuard({ warn: () => {} } as never, Date.now() + 120_000)
+    expect(guard).not.toBeNull()
+    expect(guard!.templated).toContain('x-user-groups')
   })
 })

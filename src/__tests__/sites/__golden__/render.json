@@ -616,7 +616,7 @@
           "app.kubernetes.io/managed-by": "jinbe"
         },
         "annotations": {
-          "auth.w6d.io/spec-hash": "b58b104ae8234fdf375ccc04428905a402c06b77cef5e4a8158598a08d152096"
+          "auth.w6d.io/spec-hash": "c2a761aeac8997f2ae8d6db1c447ef773365f68da73eff95902648aff1230733"
         }
       },
       "spec": {
@@ -731,6 +731,14 @@
                     "x-user-2fa-at": "{{ $at := \"\" }}{{ if .Extra }}{{ range .Extra.authentication_methods }}{{ if .aal }}{{ if eq (print .aal) \"aal2\" }}{{ $at = print .completed_at }}{{ end }}{{ end }}{{ end }}{{ end }}{{ $at }}",
                     "x-impersonator-id": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.id }}{{ end }}{{ end }}",
                     "x-impersonator-email": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.email }}{{ end }}{{ end }}",
+                    "x-user-id": "",
+                    "x-email": "",
+                    "x-id": "",
+                    "x-tenant-id": "",
+                    "x-type": "",
+                    "x-person-uuid": "",
+                    "x-applicant-uuid": "",
+                    "x-token-scope": "",
                     "x-user-roles": "",
                     "x-user-permissions": "",
                     "x-user-organizations": "",
@@ -917,7 +925,7 @@
         }
       },
       {
-        "id": "site-payroll-web-01fcebcc3f",
+        "id": "site-payroll-web-f73b1dbe37",
         "match": {
           "methods": [
             "GET",
@@ -969,6 +977,14 @@
                 "x-user-2fa-at": "{{ $at := \"\" }}{{ if .Extra }}{{ range .Extra.authentication_methods }}{{ if .aal }}{{ if eq (print .aal) \"aal2\" }}{{ $at = print .completed_at }}{{ end }}{{ end }}{{ end }}{{ end }}{{ $at }}",
                 "x-impersonator-id": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.id }}{{ end }}{{ end }}",
                 "x-impersonator-email": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.email }}{{ end }}{{ end }}",
+                "x-user-id": "",
+                "x-email": "",
+                "x-id": "",
+                "x-tenant-id": "",
+                "x-type": "",
+                "x-person-uuid": "",
+                "x-applicant-uuid": "",
+                "x-token-scope": "",
                 "x-user-roles": "",
                 "x-user-permissions": "",
                 "x-user-organizations": "",
@@ -6469,7 +6485,7 @@
           "app.kubernetes.io/managed-by": "jinbe"
         },
         "annotations": {
-          "auth.w6d.io/spec-hash": "1eb5c787613fa2d094ca73e740355a4d50b3d7a138a844a1e981c50568f434c8"
+          "auth.w6d.io/spec-hash": "e10cc223af71784e87929ba368528161aa6614a7b589a93a6ab903c9410259bd"
         }
       },
       "spec": {
@@ -6586,6 +6602,14 @@
                     "x-user-2fa-at": "{{ $at := \"\" }}{{ if .Extra }}{{ range .Extra.authentication_methods }}{{ if .aal }}{{ if eq (print .aal) \"aal2\" }}{{ $at = print .completed_at }}{{ end }}{{ end }}{{ end }}{{ end }}{{ $at }}",
                     "x-impersonator-id": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.id }}{{ end }}{{ end }}",
                     "x-impersonator-email": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.email }}{{ end }}{{ end }}",
+                    "x-user-id": "",
+                    "x-email": "",
+                    "x-id": "",
+                    "x-tenant-id": "",
+                    "x-type": "",
+                    "x-person-uuid": "",
+                    "x-applicant-uuid": "",
+                    "x-token-scope": "",
                     "x-user-roles": "",
                     "x-user-permissions": "",
                     "x-user-organizations": "",
@@ -6774,7 +6798,7 @@
         }
       },
       {
-        "id": "site-payroll-web-c7f85d2850",
+        "id": "site-payroll-web-c14b8ae106",
         "match": {
           "methods": [
             "GET",
@@ -6826,6 +6850,14 @@
                 "x-user-2fa-at": "{{ $at := \"\" }}{{ if .Extra }}{{ range .Extra.authentication_methods }}{{ if .aal }}{{ if eq (print .aal) \"aal2\" }}{{ $at = print .completed_at }}{{ end }}{{ end }}{{ end }}{{ end }}{{ $at }}",
                 "x-impersonator-id": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.id }}{{ end }}{{ end }}",
                 "x-impersonator-email": "{{ if .Extra }}{{ if .Extra.impersonator }}{{ print .Extra.impersonator.email }}{{ end }}{{ end }}",
+                "x-user-id": "",
+                "x-email": "",
+                "x-id": "",
+                "x-tenant-id": "",
+                "x-type": "",
+                "x-person-uuid": "",
+                "x-applicant-uuid": "",
+                "x-token-scope": "",
                 "x-user-roles": "",
                 "x-user-permissions": "",
                 "x-user-organizations": "",

@@ -31,10 +31,32 @@ describe('stored rules guard', () => {
     expect(headers['x-org-roles']).toBe('')
   })
 
+  it('blanks the person, applicant and tenant headers where nothing sets them', () => {
+    const headers = (guardStoredRule(legacy(), none).mutators[1].config as { headers: Record<string, string> }).headers
+    expect(headers).toMatchObject({ 'x-person-uuid': '', 'x-applicant-uuid': '', 'x-tenant-id': '' })
+  })
+
+  it('keeps a person or tenant header the rule itself sets', () => {
+    const own = { 'X-Person-UUID': '{{ print .Extra.identity.traits.person_uuid }}', 'x-tenant-id': '{{ print .Extra.identity.organization_id }}' }
+    const rule = legacy({ mutators: [{ handler: 'header', config: { headers: own } }] })
+    const headers = (guardStoredRule(rule, none).mutators[0].config as { headers: Record<string, string> }).headers
+    expect(headers['X-Person-UUID']).toBe(own['X-Person-UUID'])
+    expect(headers['x-person-uuid']).toBeUndefined()
+    expect(headers['x-tenant-id']).toBe(own['x-tenant-id'])
+    expect(headers['x-applicant-uuid']).toBe('')
+  })
+
+  it('serves a rule that already blanks them (the Sites-style blanks) unchanged on those names', () => {
+    const blanks = { 'x-person-uuid': '', 'x-applicant-uuid': '', 'x-tenant-id': '' }
+    const rule = legacy({ mutators: [{ handler: 'header', config: { headers: { ...ALL_BLANK } } }] })
+    expect(guardStoredRule(rule, none)).toEqual(rule)
+    expect((guardStoredRule(rule, none).mutators[0].config as { headers: Record<string, string> }).headers).toMatchObject(blanks)
+  })
+
   it('leaves to the decision what the rule\'s authorizer forwards', () => {
     const rule = legacy({ authorizer: { handler: 'remote_json', config: { forward_response_headers_to_upstream: ['X-Org-Id', 'X-Org-Roles'] } } })
     const headers = (guardStoredRule(rule, none).mutators[1].config as { headers: Record<string, string> }).headers
-    expect(Object.keys(headers).sort()).toEqual(['x-user-organizations', 'x-user-permissions', 'x-user-roles'])
+    expect(Object.keys(headers).sort()).toEqual(['x-applicant-uuid', 'x-person-uuid', 'x-tenant-id', 'x-user-organizations', 'x-user-permissions', 'x-user-roles'])
   })
 
   it('uses the gateway forward list when the authorizer has no config of its own', () => {

@@ -14,16 +14,17 @@ let guardCache: { at: number; value: Pick<StoredRulesGuard, 'templated' | 'forwa
 /**
  * The gateway config the guard reads (global header templates, authorizer forward lists), re-read
  * once a minute: the endpoint is polled every few seconds. When it cannot be read, the last value
- * stands; with none yet, nothing counts as templated or forwarded and every guarded name is blanked.
+ * stands; with none yet, null: the route answers 503 and rules-sync keeps the rules it has. Blanking
+ * every guarded name instead would drop headers the global mutator templates (x-tenant-id in prod).
  */
-export async function storedRulesGuard(log: FastifyBaseLogger, now = Date.now()): Promise<StoredRulesGuard> {
+export async function storedRulesGuard(log: FastifyBaseLogger, now = Date.now()): Promise<StoredRulesGuard | null> {
   if (!guardCache || now - guardCache.at > GUARD_TTL_MS) {
     try {
       const gw = gatewayIdentity(await handlerDefaults())
       guardCache = { at: now, value: { templated: gw.headers, forwarded: gw.forwarded } }
     } catch (err) {
       log.warn({ err }, 'stored rules guard: gateway config unreadable, keeping the last one')
-      if (!guardCache) return { templated: [], forwarded: {}, skipHosts: env.STORED_RULES_GUARD_SKIP_HOSTS }
+      if (!guardCache) return null
     }
   }
   return { ...guardCache!.value, skipHosts: env.STORED_RULES_GUARD_SKIP_HOSTS }
@@ -52,7 +53,12 @@ export async function oathkeeperRoutes(fastify: FastifyInstance) {
     },
   }, async (request, reply) => {
     const stored = await redisRbacRepository.getAccessRules()
-    const rules = env.STORED_RULES_GUARD ? guardStoredRules(stored, await storedRulesGuard(request.log)) : stored
+    let rules = stored
+    if (env.STORED_RULES_GUARD) {
+      const guard = await storedRulesGuard(request.log)
+      if (!guard) return reply.code(503).send({ error: 'gateway config unreadable, rules not served' })
+      rules = guardStoredRules(stored, guard)
+    }
     recordRuleSet(rules as Array<{ id?: string; match?: { url?: string } }>, request.log)
     return reply.send(rules)
   })

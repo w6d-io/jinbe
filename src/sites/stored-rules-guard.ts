@@ -5,12 +5,16 @@
  * if the gateway had decided it. Sites blank these names (identity-headers.ts, guardedMutators); this
  * gives stored rules the same guarantee when they are served, without rewriting Redis.
  *
- * Only the names a policy decision alone may fill: the organization context and the caller's roles
- * and permissions in an app. x-user-groups and x-client-id stay out: the gateway's global header
- * mutator fills them from the session on some platforms, and a rule key with the same spelling would
- * replace that template.
+ * The names a policy decision alone may fill (the organization context, the caller's roles and
+ * permissions in an app), and the identity names some platforms template from the session and others
+ * do not set at all (x-person-uuid, x-applicant-uuid, x-tenant-id): where nothing sets them, a client's
+ * copy would reach the upstream. None is blanked where the global header mutator templates it.
+ * x-user-groups and x-client-id stay out: a rule key with the same spelling would replace the template.
  */
-export const STORED_RULE_GUARDED_HEADERS = ['x-org-id', 'x-org-roles', 'x-user-organizations', 'x-user-roles', 'x-user-permissions'] as const
+export const STORED_RULE_GUARDED_HEADERS = [
+  'x-org-id', 'x-org-roles', 'x-user-organizations', 'x-user-roles', 'x-user-permissions',
+  'x-person-uuid', 'x-applicant-uuid', 'x-tenant-id',
+] as const
 
 export interface StoredRulesGuard {
   /** Header names the gateway's global header mutator fills from a template: left to it. */
