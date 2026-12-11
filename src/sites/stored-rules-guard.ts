@@ -11,6 +11,9 @@
  * copy would reach the upstream. None is blanked where the global header mutator templates it.
  * x-user-groups and x-client-id stay out: a rule key with the same spelling would replace the template.
  */
+/** The guarded names no platform templates: blanked even when the global template is unknown. */
+export const STORED_RULE_DECIDED_HEADERS = ['x-org-id', 'x-org-roles', 'x-user-organizations', 'x-user-roles', 'x-user-permissions'] as const
+
 export const STORED_RULE_GUARDED_HEADERS = [
   'x-org-id', 'x-org-roles', 'x-user-organizations', 'x-user-roles', 'x-user-permissions',
   'x-person-uuid', 'x-applicant-uuid', 'x-tenant-id',
@@ -23,6 +26,8 @@ export interface StoredRulesGuard {
   forwarded: Record<string, string[]>
   /** Hosts whose rules are served untouched (exact host of the match URL). */
   skipHosts: readonly string[]
+  /** The names to guard; STORED_RULE_GUARDED_HEADERS when absent. */
+  names?: readonly string[]
 }
 
 interface StoredHandler { handler: string; config?: unknown }
@@ -63,8 +68,10 @@ export function guardStoredRule<T extends StoredRule>(rule: T, guard: StoredRule
   const m = mutators[first]
   const config = isObject(m.config) ? (m.config as Record<string, unknown>) : {}
   const own = isObject(config.headers) ? (config.headers as Record<string, unknown>) : {}
-  const taken = new Set([...lower(Object.keys(own)), ...lower(decided(rule.authorizer, guard.forwarded)), ...lower(guard.templated)])
-  const blanks = STORED_RULE_GUARDED_HEADERS.filter((n) => !taken.has(n))
+  const later = mutators.slice(first + 1).filter((x) => x.handler === 'header' && isObject(x.config) && isObject((x.config as Record<string, unknown>).headers))
+  const laterNames = later.flatMap((x) => Object.keys((x.config as Record<string, Record<string, unknown>>).headers))
+  const taken = new Set([...lower(Object.keys(own)), ...lower(laterNames), ...lower(decided(rule.authorizer, guard.forwarded)), ...lower(guard.templated)])
+  const blanks = (guard.names ?? STORED_RULE_GUARDED_HEADERS).filter((n) => !taken.has(n.toLowerCase()))
   if (blanks.length === 0) return rule
   const guarded: StoredHandler = { ...m, config: { ...config, headers: { ...own, ...Object.fromEntries(blanks.map((n) => [n, ''])) } } }
   return { ...rule, mutators: mutators.map((x, i) => (i === first ? guarded : x)) }

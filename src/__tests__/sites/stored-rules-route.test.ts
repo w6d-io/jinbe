@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   rules: [] as unknown[],
   spec: { mutators: { header: { enabled: true, config: { headers: { 'x-user-groups': '{{ print .Subject }}' } } } }, authorizers: {} } as unknown,
   fail: false,
+  source: 'oathkeeper-config' as string,
   env: { STORED_RULES_GUARD: true, STORED_RULES_GUARD_SKIP_HOSTS: [] as string[] },
 }))
 
@@ -12,9 +13,9 @@ vi.mock('../../services/redis-rbac.repository.js', () => ({
   redisRbacRepository: { getAccessRules: vi.fn(async () => h.rules), setAccessRules: vi.fn() },
 }))
 vi.mock('../../gateway/service.js', () => ({
-  handlerDefaults: vi.fn(async () => {
+  handlerDefaultsWithSource: vi.fn(async () => {
     if (h.fail) throw new Error('kube down')
-    return h.spec
+    return { source: h.source, spec: h.source === 'env' ? { mutators: { header: { enabled: true } }, authorizers: {} } : h.spec }
   }),
 }))
 vi.mock('../../config/env.js', async (orig) => {
@@ -55,6 +56,7 @@ describe('GET /api/oathkeeper/rules with the stored rules guard', () => {
     h.env.STORED_RULES_GUARD = true
     h.env.STORED_RULES_GUARD_SKIP_HOSTS = []
     h.spec = SPEC
+    h.source = 'oathkeeper-config'
   })
 
   it('serves the stored rules with the decided headers blanked and never writes Redis', async () => {
@@ -86,6 +88,27 @@ describe('GET /api/oathkeeper/rules with the stored rules guard', () => {
     expect(names).not.toContain('x-applicant-uuid')
     expect(names).not.toContain('x-tenant-id')
     expect(names).toContain('x-org-id')
+  })
+
+  it('guards only the decided names when the gateway spec comes from the process settings', async () => {
+    h.source = 'env'
+    const [r] = await served()
+    expect(r.mutators[0].config!.headers).toEqual({ 'x-org-id': '', 'x-org-roles': '', 'x-user-organizations': '', 'x-user-roles': '', 'x-user-permissions': '' })
+  })
+
+  it('leaves a name the global template sets under another case to it', async () => {
+    h.spec = { mutators: { header: { enabled: true, config: { headers: { 'X-Tenant-Id': '{{ print .Extra.identity.organization_id }}', 'X-Person-UUID': '{{ print .Subject }}' } } } }, authorizers: {} }
+    const [r] = await served()
+    const names = Object.keys(r.mutators[0].config!.headers).map((k) => k.toLowerCase())
+    expect(names).not.toContain('x-tenant-id')
+    expect(names).not.toContain('x-person-uuid')
+    expect(names).toContain('x-applicant-uuid')
+  })
+
+  it('serves the stored rules when the guard is off, even with the gateway config unreadable', async () => {
+    h.env.STORED_RULES_GUARD = false
+    h.fail = true
+    expect(await served()).toEqual([rule])
   })
 
   it('answers 503 and serves nothing when the gateway config was never read', async () => {

@@ -46,6 +46,20 @@ describe('stored rules guard', () => {
     expect(headers['x-applicant-uuid']).toBe('')
   })
 
+  it('does not blank a name a later header mutator of the rule sets', () => {
+    const rule = legacy({ mutators: [{ handler: 'header', config: null }, { handler: 'header', config: { headers: { 'X-Person-UUID': 'v' } } }] })
+    const out = guardStoredRule(rule, none)
+    const first = (out.mutators[0].config as { headers: Record<string, string> }).headers
+    expect(first).not.toHaveProperty('x-person-uuid')
+    expect(first['x-applicant-uuid']).toBe('')
+    expect(out.mutators[1]).toEqual(rule.mutators[1])
+  })
+
+  it('guards only the names it is given', () => {
+    const headers = (guardStoredRule(legacy(), { ...none, names: ['x-org-id'] }).mutators[1].config as { headers: Record<string, string> }).headers
+    expect(headers).toEqual({ 'x-org-id': '' })
+  })
+
   it('serves a rule that already blanks them (the Sites-style blanks) unchanged on those names', () => {
     const blanks = { 'x-person-uuid': '', 'x-applicant-uuid': '', 'x-tenant-id': '' }
     const rule = legacy({ mutators: [{ handler: 'header', config: { headers: { ...ALL_BLANK } } }] })

@@ -95,6 +95,16 @@ export async function handlerDefaults(): Promise<GatewaySpec> {
 }
 
 /**
+ * `handlerDefaults` with where it came from. `env` carries no header templates or forward lists: a
+ * reader that needs them (the stored rules guard) must not take their absence for "none set".
+ */
+export async function handlerDefaultsWithSource(): Promise<{ source: Current['source']; spec: GatewaySpec }> {
+  if (sitesConfig().SITES_KUBE === 'off') return { source: 'env', spec: specFromEnv() }
+  const { source, spec } = await current()
+  return { source, spec }
+}
+
+/**
  * Which sites and platform rules reference each handler: the Site CRs, plus the operator's
  * `status.inUse` (which also sees the platform's own rules, as `rule/<name>`). Before the operator
  * has reported, the handlers the platform is known to need stand in for its rules.
