@@ -3,6 +3,43 @@ import { redisRbacRepository } from '../services/redis-rbac.repository.js'
 import { rulesGenerated, ruleCompileErrors } from '../telemetry/metrics.js'
 import { mirrorRulesServed } from '../home/runtime.js'
 import { open } from '../policy/route-access.js'
+import { env } from '../config/env.js'
+import { handlerDefaultsWithSource } from '../gateway/service.js'
+import { gatewayIdentity } from '../sites/identity-headers.js'
+import { STORED_RULE_DECIDED_HEADERS, guardStoredRules, type StoredRulesGuard } from '../sites/stored-rules-guard.js'
+
+const GUARD_TTL_MS = 60_000
+let guardCache: { at: number; value: Pick<StoredRulesGuard, 'templated' | 'forwarded' | 'names'> } | null = null
+
+/**
+ * The gateway config the guard reads (global header templates, authorizer forward lists), re-read
+ * once a minute: the endpoint is polled every few seconds. When it cannot be read, the last value
+ * stands; with none yet, null: the route answers 503 and rules-sync keeps the rules it has. Blanking
+ * every guarded name instead would drop headers the global mutator templates (x-tenant-id in prod).
+ * A spec built from the process settings (no cluster, or no live Oathkeeper config) says nothing about
+ * templates: only the names no platform templates are guarded then.
+ */
+export async function storedRulesGuard(log: FastifyBaseLogger, now = Date.now()): Promise<StoredRulesGuard | null> {
+  if (!guardCache || now - guardCache.at > GUARD_TTL_MS) {
+    try {
+      const { source, spec } = await handlerDefaultsWithSource()
+      const gw = gatewayIdentity(spec)
+      guardCache = {
+        at: now,
+        value: source === 'env' ? { templated: [], forwarded: gw.forwarded, names: STORED_RULE_DECIDED_HEADERS } : { templated: gw.headers, forwarded: gw.forwarded },
+      }
+    } catch (err) {
+      log.warn({ err }, 'stored rules guard: gateway config unreadable, keeping the last one')
+      if (!guardCache) return null
+    }
+  }
+  return { ...guardCache!.value, skipHosts: env.STORED_RULES_GUARD_SKIP_HOSTS }
+}
+
+/** For tests. */
+export function resetStoredRulesGuard(): void {
+  guardCache = null
+}
 
 /**
  * Oathkeeper Rules endpoint — polled by Oathkeeper
@@ -21,7 +58,13 @@ export async function oathkeeperRoutes(fastify: FastifyInstance) {
       // Fastify's default serialization strips unknown properties with strict schemas
     },
   }, async (request, reply) => {
-    const rules = await redisRbacRepository.getAccessRules()
+    const stored = await redisRbacRepository.getAccessRules()
+    let rules = stored
+    if (env.STORED_RULES_GUARD) {
+      const guard = await storedRulesGuard(request.log)
+      if (!guard) return reply.code(503).send({ error: 'gateway config unreadable, rules not served' })
+      rules = guardStoredRules(stored, guard)
+    }
     recordRuleSet(rules as Array<{ id?: string; match?: { url?: string } }>, request.log)
     return reply.send(rules)
   })

@@ -52,6 +52,15 @@ export const ORG_HEADERS = ['X-Org-Id', 'X-Org-Roles', 'X-Client-Id']
 const DECIDED_NAMES = new Set([...ROLE_HEADERS, ...ORG_HEADERS, 'X-User-Organizations'].map((h) => h.toLowerCase()))
 
 /**
+ * The names a header-mutator gate blanks when nothing sets them (its own mutator, its decision, the
+ * global template): the decided ones, and — when the global template is known — the platform identity
+ * names. A platform whose global mutator does not template one of them (prod sets no x-person-uuid)
+ * would otherwise pass the client's. With the template unknown (no gateway config read), only the
+ * decided names: blanking x-user-id there could drop a header the template does set.
+ */
+const GATE_BLANKED_NAMES = new Set([...DECIDED_NAMES, ...PLATFORM_IDENTITY_HEADERS.map((h) => h.toLowerCase())])
+
+/**
  * The sign-in strength, for apps that run their own step-up: X-User-AAL (aal1 | aal2) and
  * X-User-2FA-At (when the session last proved a second factor, RFC 3339; empty if never), read from
  * the Kratos session the authenticator put in .Extra. jinbe sets them on every gate that passes
@@ -194,14 +203,16 @@ function withoutOwnCookie(m: Handler): Handler {
  * `impersonationCookie`: set on a platform with impersonation configured — the cookie is stripped
  * with the session cookie, and the first header mutator also says who is impersonating.
  */
-export function guardedMutators(gate: Pick<Gate, 'mutators'>, authorizer: Handler, names: readonly string[], forwarded: Record<string, string[]>, templated: readonly string[] = [], impersonationCookie?: string): Handler[] {
+export function guardedMutators(gate: Pick<Gate, 'mutators'>, authorizer: Handler, names: readonly string[], forwarded: Record<string, string[]>, templated?: readonly string[], impersonationCookie?: string): Handler[] {
   const fromDecision = new Set(authorizerHeaders(authorizer, forwarded).map((h) => h.toLowerCase()))
   const first = gate.mutators.findIndex((m) => m.handler === 'header')
   if (first >= 0) {
-    // A role or organization header nothing sets here — no decision forwarding it, no global
-    // template — would carry the client's value: blank it. One a global template fills keeps the template's value.
-    const fromTemplate = new Set(templated.map((h) => h.toLowerCase()))
-    const blankRoles = names.filter((n) => DECIDED_NAMES.has(n.toLowerCase()) && !fromDecision.has(n.toLowerCase()) && !fromTemplate.has(n.toLowerCase()))
+    // A role, organization or platform identity header nothing sets here — no decision forwarding it,
+    // no global template — would carry the client's value: blank it. One a global template fills keeps
+    // the template's value; one the gate's mutator names keeps the gate's (withSessionHeaders).
+    const fromTemplate = new Set((templated ?? []).map((h) => h.toLowerCase()))
+    const blankable = templated === undefined ? DECIDED_NAMES : GATE_BLANKED_NAMES
+    const blankRoles = names.filter((n) => blankable.has(n.toLowerCase()) && !fromDecision.has(n.toLowerCase()) && !fromTemplate.has(n.toLowerCase()))
     return gate.mutators.map((m, i) => (i === first ? withSessionHeaders(m, blankRoles, impersonationCookie) : m.handler === 'header' ? withoutOwnCookie(m) : m))
   }
   const blank = names.filter((n) => !fromDecision.has(n.toLowerCase()) && n.toLowerCase() !== 'cookie')
